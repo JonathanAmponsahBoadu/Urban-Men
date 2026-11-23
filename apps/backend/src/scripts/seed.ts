@@ -49,7 +49,7 @@ type Item = {
   stock: Record<(typeof SIZES)[number], number>;
   images: { src: string; alt: string; kind: string }[];
 };
-const items = catalogue as Item[];
+const items = catalogue as unknown as Item[];
 
 export default async function seed({ container }: ExecArgs) {
   const logger = container.resolve(ContainerRegistrationKeys.LOGGER);
@@ -239,8 +239,8 @@ export default async function seed({ container }: ExecArgs) {
             status: ProductStatus.PUBLISHED,
             category_ids: [shirts.id],
             shipping_profile_id: profiles[0].id,
-            thumbnail: `${STOREFRONT_URL}${p.images[0].src}`,
-            images: p.images.map((i) => ({ url: `${STOREFRONT_URL}${i.src}` })),
+            thumbnail: p.images[0]?.src.startsWith("http") ? p.images[0].src : `${STOREFRONT_URL}${p.images[0]?.src ?? ""}`,
+            images: p.images.map((i) => ({ url: i.src.startsWith("http") ? i.src : `${STOREFRONT_URL}${i.src}` })),
             options: [{ id: sizeOptionId! }],
             // What the web and mobile apps show besides the standard product fields
             metadata: {
@@ -281,7 +281,7 @@ export default async function seed({ container }: ExecArgs) {
     const levels = variants
       .filter((v) => v.manage_inventory)
       .flatMap((v) => {
-        const [, slugPart] = /^UM-(.+)-(S|M|L|XL|XXL)$/.exec(v.sku ?? "") ?? [];
+        const [, slugPart] = /^UM-(.+)-(L|XL|2XL|3XL)$/.exec(v.sku ?? "") ?? [];
         const size = (v.sku ?? "").split("-").pop() as (typeof SIZES)[number];
         const item = items.find((c) => c.slug.toUpperCase() === slugPart);
         const inventoryItemId = v.inventory_items?.[0]?.inventory_item_id;
