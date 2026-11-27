@@ -1,16 +1,41 @@
 "use client";
 
-/** Shrinks a photo to a JPEG data URL so it fits in browser storage (~100–200 KB). */
-export async function compressImage(file: File, maxSide = 1000, quality = 0.8): Promise<string> {
+/**
+ * Shrinks and normalizes a photo to a 4:5 portrait JPEG data URL (e.g. 960×1200)
+ * so every product image fits the storefront's 4:5 cards and galleries cleanly.
+ */
+export async function compressImage(file: File, maxSide = 1200, quality = 0.82): Promise<string> {
   if (!file.type.startsWith("image/")) throw new Error("That file is not an image.");
   const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+
+  const targetRatio = 4 / 5;
+  const srcRatio = bitmap.width / bitmap.height;
+
+  // Center-crop to 4:5 (slightly biased toward top on tall images so heads/collars stay framed)
+  let sx = 0;
+  let sy = 0;
+  let sw = bitmap.width;
+  let sh = bitmap.height;
+
+  if (srcRatio > targetRatio) {
+    // Too wide: crop sides evenly
+    sw = Math.round(bitmap.height * targetRatio);
+    sx = Math.round((bitmap.width - sw) / 2);
+  } else if (srcRatio < targetRatio) {
+    // Too tall: crop top/bottom, keeping upper portion framed
+    sh = Math.round(bitmap.width / targetRatio);
+    sy = Math.round((bitmap.height - sh) * 0.25);
+  }
+
+  const outH = Math.min(maxSide, sh);
+  const outW = Math.round(outH * targetRatio);
+
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
+  canvas.width = outW;
+  canvas.height = outH;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Could not process the image.");
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, outW, outH);
   bitmap.close();
   return canvas.toDataURL("image/jpeg", quality);
 }
