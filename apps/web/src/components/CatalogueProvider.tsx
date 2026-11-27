@@ -16,7 +16,8 @@ export function mergeCatalogue(base: Product[], edits: CatalogueEdits): Product[
   const fromBase = base
     .filter((p) => !removed.has(p.slug))
     .map((p) => ({ ...p, ...(edits.patches[p.slug] ?? {}) }));
-  return [...fromBase, ...edits.added.filter((p) => !removed.has(p.slug))];
+  const merged = [...fromBase, ...edits.added.filter((p) => !removed.has(p.slug))];
+  return merged.sort((a, b) => (a.position ?? 9999) - (b.position ?? 9999));
 }
 
 export function CatalogueProvider({ base, children }: { base: Product[]; children: React.ReactNode }) {
