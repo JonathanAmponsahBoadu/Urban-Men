@@ -8,6 +8,7 @@ import { QuickView } from "@/components/QuickView";
 import { Stars } from "@/components/Stars";
 import type { Product } from "@/data/products";
 import { whatsappUrl } from "@/data/site";
+import { colorHex } from "@/lib/catalogue";
 import { displayName, formatPrice, fullName, isPreorder, orderable, summarizeReviews, unitsFor } from "@/lib/format";
 import { useHydrated, useStore } from "@/lib/storage";
 import { addToCart, cartStore, reviewsStore, toggleWishlist, wishlistStore } from "@/lib/stores";
@@ -162,6 +163,15 @@ export function ProductCard({ product }: { product: Product }) {
         </h3>
       </Link>
       <p className="mt-1 text-sm text-mist">{product.note}</p>
+      {product.colorVariants && product.colorVariants.length > 0 && (
+        <div className="mt-2 flex items-center gap-1.5" title={`Available in ${product.colorVariants.length + 1} colours`}>
+          <span className="h-3 w-3 rounded-full border border-white/20 shadow-xs" style={{ backgroundColor: colorHex(product.colour) }} />
+          {product.colorVariants.slice(0, 4).map((v) => (
+            <span key={v.colour} className="h-3 w-3 rounded-full border border-white/20 shadow-xs" style={{ backgroundColor: v.hex || colorHex(v.colour) }} />
+          ))}
+          <span className="text-[0.7rem] text-mist ml-1">+{product.colorVariants.length} colour{product.colorVariants.length > 1 ? "s" : ""}</span>
+        </div>
+      )}
 
       <div className="mt-3 flex items-end justify-between gap-3">
         <div>

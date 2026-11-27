@@ -71,12 +71,12 @@ export function CartView() {
       <div className="mt-10 grid gap-10 lg:grid-cols-[1fr_22rem]">
         <ul className="divide-y divide-white/10 border-y border-white/10">
           {lines.map(({ item, product }) => {
-            const key = `${item.slug}-${item.size}`;
+            const key = `${item.slug}-${item.size}-${item.colour ?? ""}`;
             if (!product) {
               return (
                 <li key={key} className="flex items-center justify-between py-6 text-mist">
                   <span>This shirt is no longer available.</span>
-                  <button type="button" onClick={() => removeFromCart(item.slug, item.size)} className="text-gold underline-offset-4 hover:underline">
+                  <button type="button" onClick={() => removeFromCart(item.slug, item.size, item.colour)} className="text-gold underline-offset-4 hover:underline">
                     Remove
                   </button>
                 </li>
@@ -85,10 +85,12 @@ export function CartView() {
             const stock = unitsFor(product, item.size);
             const pre = isPreorder(product);
             const saved = wishlist.includes(item.slug);
+            const variantImg = item.colour ? product.colorVariants?.find((v) => v.colour.toLowerCase() === item.colour?.toLowerCase())?.images[0]?.src : undefined;
+            const imgSrc = variantImg ?? product.images[0].src;
             return (
               <li key={key} className="flex gap-4 py-6 sm:gap-6">
                 <Link href={`/shop/${product.slug}`} className="relative aspect-4/5 w-24 shrink-0 overflow-hidden rounded-sm bg-navy-soft sm:w-32">
-                  <Image src={product.images[0].src} alt={product.images[0].alt} fill sizes="128px" className="object-cover" />
+                  <Image src={imgSrc} alt={product.images[0].alt} fill sizes="128px" className="object-cover" />
                 </Link>
                 <div className="flex flex-1 flex-col">
                   <div className="flex justify-between gap-4">
@@ -97,7 +99,7 @@ export function CartView() {
                         {displayName(product)}
                       </Link>
                       <p className="mt-1 text-sm text-mist">
-                        Size {item.size} · {product.sleeve}
+                        Size {item.size} · {item.colour ?? product.colour} · {product.sleeve}
                       </p>
                       {pre && <p className="text-xs text-gold">Pre-order</p>}
                     </div>
@@ -112,7 +114,7 @@ export function CartView() {
                   )}
                   <div className="mt-auto flex flex-wrap items-center gap-4 pt-4 text-sm">
                     <div className="flex items-center rounded-full border border-white/20">
-                      <button type="button" aria-label="Decrease quantity" onClick={() => setCartQty(item.slug, item.size, item.qty - 1)} className="h-9 w-9 text-lg">
+                      <button type="button" aria-label="Decrease quantity" onClick={() => setCartQty(item.slug, item.size, item.qty - 1, item.colour)} className="h-9 w-9 text-lg">
                         −
                       </button>
                       <span className="w-8 text-center">{item.qty}</span>
@@ -120,13 +122,13 @@ export function CartView() {
                         type="button"
                         aria-label="Increase quantity"
                         disabled={item.qty >= stock}
-                        onClick={() => setCartQty(item.slug, item.size, item.qty + 1)}
+                        onClick={() => setCartQty(item.slug, item.size, item.qty + 1, item.colour)}
                         className="h-9 w-9 text-lg disabled:opacity-30"
                       >
                         +
                       </button>
                     </div>
-                    <button type="button" onClick={() => removeFromCart(item.slug, item.size)} className="text-mist underline-offset-4 hover:text-gold hover:underline">
+                    <button type="button" onClick={() => removeFromCart(item.slug, item.size, item.colour)} className="text-mist underline-offset-4 hover:text-gold hover:underline">
                       Remove
                     </button>
                     {!saved && (
@@ -134,7 +136,7 @@ export function CartView() {
                         type="button"
                         onClick={() => {
                           toggleWishlist(item.slug);
-                          removeFromCart(item.slug, item.size);
+                          removeFromCart(item.slug, item.size, item.colour);
                           showToast("Moved to wishlist");
                         }}
                         className="text-mist underline-offset-4 hover:text-gold hover:underline"

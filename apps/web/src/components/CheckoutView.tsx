@@ -108,15 +108,19 @@ function Checkout({ account }: { account: User | null }) {
   const total = subtotal !== undefined ? Math.round((subtotal - discount) * 100) / 100 : undefined;
   const count = lines.reduce((n, l) => n + l.item.qty, 0);
 
-  const orderLines: OrderLine[] = lines.map(({ item, product }) => ({
-    slug: item.slug,
-    name: fullName(product),
-    size: item.size,
-    qty: item.qty,
-    price: product.price,
-    image: product.images[0].src,
-    ...(isPreorder(product) ? { preorder: true } : {}),
-  }));
+  const orderLines: OrderLine[] = lines.map(({ item, product }) => {
+    const variantImg = item.colour ? product.colorVariants?.find((v) => v.colour.toLowerCase() === item.colour?.toLowerCase())?.images[0]?.src : undefined;
+    return {
+      slug: item.slug,
+      name: `${fullName(product)}${item.colour ? ` (${item.colour})` : ""}`,
+      size: item.size,
+      qty: item.qty,
+      price: product.price,
+      colour: item.colour,
+      image: variantImg ?? product.images[0].src,
+      ...(isPreorder(product) ? { preorder: true } : {}),
+    };
+  });
   // The deposit model for pre-orders is not built on the server yet: with the backend connected, pay in full.
   const split = subtotal !== undefined ? paymentSplit(orderLines, backendOn ? 100 : preorderDepositPercent, discount) : undefined;
   const dueNow = split?.dueNow ?? total;
@@ -373,18 +377,25 @@ function Checkout({ account }: { account: User | null }) {
         <aside className="h-fit rounded-sm border border-white/10 bg-navy-soft p-6 lg:sticky lg:top-28">
           <h2 className="font-display text-2xl">Order summary</h2>
           <ul className="mt-5 divide-y divide-white/10">
-            {lines.map(({ item, product }) => (
-              <li key={`${item.slug}-${item.size}`} className="flex items-center gap-3 py-3 text-sm">
-                <div className="relative aspect-4/5 w-12 shrink-0 overflow-hidden rounded-sm bg-navy-deep">
-                  <Image src={product.images[0].src} alt="" fill sizes="48px" className="object-cover" />
-                </div>
-                <div className="flex-1">
-                  <p className="leading-tight">{displayName(product)}</p>
-                  <p className="text-xs text-mist">Size {item.size} · Qty {item.qty}{isPreorder(product) ? " · Pre-order" : ""}</p>
-                </div>
-                {product.price !== undefined && <p className="text-gold">{formatPrice(product.price * item.qty)}</p>}
-              </li>
-            ))}
+            {lines.map(({ item, product }) => {
+              const variantImg = item.colour ? product.colorVariants?.find((v) => v.colour.toLowerCase() === item.colour?.toLowerCase())?.images[0]?.src : undefined;
+              const imgSrc = variantImg ?? product.images[0].src;
+              return (
+                <li key={`${item.slug}-${item.size}-${item.colour ?? ""}`} className="flex items-center gap-3 py-3 text-sm">
+                  <div className="relative aspect-4/5 w-12 shrink-0 overflow-hidden rounded-sm bg-navy-deep">
+                    <Image src={imgSrc} alt="" fill sizes="48px" className="object-cover" />
+                  </div>
+                  <div className="flex-1">
+                    <p className="leading-tight">{displayName(product)}</p>
+                    <p className="text-xs text-mist">
+                      Size {item.size}{item.colour ? ` · ${item.colour}` : ""} · Qty {item.qty}
+                      {isPreorder(product) ? " · Pre-order" : ""}
+                    </p>
+                  </div>
+                  {product.price !== undefined && <p className="text-gold">{formatPrice(product.price * item.qty)}</p>}
+                </li>
+              );
+            })}
           </ul>
           <dl className="mt-4 space-y-3 border-t border-white/10 pt-4 text-sm">
             <div className="flex justify-between"><dt className="text-mist">Items</dt><dd>{count}</dd></div>

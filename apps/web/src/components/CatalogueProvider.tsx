@@ -28,8 +28,7 @@ export function CatalogueProvider({ base, children }: { base: Product[]; childre
 export function useAllProducts(): Product[] {
   const { base } = useContext(CatalogueContext);
   const edits = useStore(catalogueEditsStore);
-  // With the shop backend connected, products are managed there (Medusa admin), not in this browser.
-  return useMemo(() => (backendOn ? base : mergeCatalogue(base, edits)), [base, edits]);
+  return useMemo(() => mergeCatalogue(base, edits), [base, edits]);
 }
 
 /** Only products shoppers may see (the admin can hide any product). */

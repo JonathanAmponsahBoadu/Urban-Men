@@ -49,7 +49,7 @@ export const GHANA_REGIONS = [
   "Northern", "Savannah", "North East", "Upper East", "Upper West", "Bono", "Bono East", "Ahafo",
 ] as const;
 
-export type CartItem = { slug: string; size: Size; qty: number };
+export type CartItem = { slug: string; size: Size; qty: number; colour?: string };
 
 export const ORDER_STATUSES = [
   "Awaiting confirmation",
@@ -61,7 +61,17 @@ export const ORDER_STATUSES = [
 ] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
-export type OrderLine = { slug: string; name: string; size: Size; qty: number; price?: number; image: string; /** made to order: not taken from stock */ preorder?: boolean };
+export type OrderLine = {
+  slug: string;
+  name: string;
+  size: Size;
+  qty: number;
+  price?: number;
+  image: string;
+  colour?: string;
+  /** made to order: not taken from stock */
+  preorder?: boolean;
+};
 
 export const MOMO_NETWORKS = ["MTN MoMo", "Telecel Cash", "AT Money"] as const;
 export type MomoNetwork = (typeof MOMO_NETWORKS)[number];

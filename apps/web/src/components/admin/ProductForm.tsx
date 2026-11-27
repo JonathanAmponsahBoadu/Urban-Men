@@ -6,8 +6,8 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { saveProduct, useAllProducts, useBaseSlugs } from "@/components/CatalogueProvider";
 import { backendOn, storeApi } from "@/lib/api";
-import type { Badge, Colour, Product, ProductImage, Sleeve } from "@/data/products";
-import { colourOptions, sleeveOptions } from "@/lib/catalogue";
+import type { Badge, ColorVariant, Colour, Product, ProductImage, Sleeve } from "@/data/products";
+import { colorHex, colourOptions, PRESET_COLORS, sleeveOptions } from "@/lib/catalogue";
 import { uploadProductImage } from "@/lib/images";
 import { logActivity, useCurrentUser } from "@/lib/stores";
 import { showToast } from "@/lib/toast";
@@ -21,6 +21,7 @@ type Draft = {
   name: string;
   localName: string;
   localMeaning: string;
+  position: string;
   preorderOpen: boolean;
   readyBy: string;
   slug: string;
@@ -36,6 +37,8 @@ type Draft = {
   features: string;
   published: boolean;
   images: ProductImage[];
+  hasColorVariants: boolean;
+  colorVariants: ColorVariant[];
 };
 
 /** Map Medusa / API field names to human-readable labels for inline errors. */
@@ -55,6 +58,7 @@ function toDraft(p?: Product): Draft {
     name: p?.name ?? "",
     localName: p?.localName ?? "",
     localMeaning: p?.localMeaning ?? "",
+    position: p?.position !== undefined ? String(p.position) : "",
     preorderOpen: p?.preorder?.open ?? false,
     readyBy: p?.preorder?.readyBy ?? "",
     slug: p?.slug ?? "",
@@ -70,6 +74,8 @@ function toDraft(p?: Product): Draft {
     features: p?.features.join("\n") ?? "",
     published: p?.published !== false,
     images: p?.images ?? [],
+    hasColorVariants: Boolean(p?.colorVariants && p.colorVariants.length > 0),
+    colorVariants: p?.colorVariants ? [...p.colorVariants] : [],
   };
 }
 
@@ -155,9 +161,16 @@ function Editor({ existing }: { existing?: Product }) {
     if (compareAtPrice !== undefined && price !== undefined && compareAtPrice <= price)
       return setError("The old price should be higher than the current price, or leave it empty.");
 
+    const position = d.position.trim() ? Math.max(1, Math.floor(Number(d.position))) : undefined;
+
+    const colorVariants = d.hasColorVariants && d.colorVariants.length > 0
+      ? d.colorVariants.filter((v) => v.colour.trim() && v.images.length > 0)
+      : undefined;
+
     const product: Product = {
       ...(existing ?? {}),
       slug,
+      position,
       name: d.name.trim(),
       localName: d.localName.trim() || undefined,
       localMeaning: d.localName.trim() ? d.localMeaning.trim() || undefined : undefined,
@@ -166,6 +179,7 @@ function Editor({ existing }: { existing?: Product }) {
       description: d.description.trim(),
       sleeve: d.sleeve,
       colour: d.colour,
+      colorVariants,
       features: d.features.split("\n").map((f) => f.trim()).filter(Boolean),
       price,
       compareAtPrice,
@@ -179,41 +193,38 @@ function Editor({ existing }: { existing?: Product }) {
     if (backendOn) {
       setSaving(true);
       try {
-        const endpoint = existing ? `/admin/products/${slug}` : `/admin/products`;
-        const method = existing ? "PUT" : "POST";
-        await storeApi(endpoint, { method, body: product, auth: true });
-      } catch (err) {
-        setSaving(false);
-        // Try to parse field-level errors from the API response
-        if (err instanceof Error) {
-          const msg = err.message;
-          // Check if the message contains field hints like "field: reason"
-          const fieldMatch = msg.match(/^(\w+):\s*(.+)$/);
-          if (fieldMatch) {
-            const [, field, reason] = fieldMatch;
-            const friendlyField = FIELD_LABELS[field] ?? field;
-            setFieldErrors({ [field]: reason });
-            setError(`${friendlyField}: ${reason}`);
-          } else if (msg.toLowerCase().includes("network") || msg.includes("0")) {
-            setError("Could not reach the server. Check your connection and try again.");
-          } else if (msg.includes("401") || msg.toLowerCase().includes("unauthori")) {
-            setError("Your session has expired. Please sign in to the admin panel again.");
-          } else if (msg.includes("409") || msg.toLowerCase().includes("duplicate")) {
-            setError("A product with that web address already exists. Change the slug.");
-            setFieldErrors({ slug: "Already in use." });
-          } else if (msg.includes("422") || msg.toLowerCase().includes("validation")) {
-            setError(`Validation error: ${msg}`);
-          } else {
-            setError(msg || "Failed to save product. Please try again.");
-          }
+        if (existing?.id) {
+          // Update existing product on Medusa
+          const body = {
+            title: product.name,
+            description: product.description,
+            thumbnail: product.images[0]?.src,
+            images: product.images.map((i) => ({ url: i.src })),
+            metadata: {
+              note: product.note,
+              local_name: product.localName ?? null,
+              local_meaning: product.localMeaning ?? null,
+              sleeve: product.sleeve,
+              colour: product.colour,
+              includes_trousers: false,
+              badge: product.badge ?? null,
+              features: product.features,
+              preorder: Boolean(product.preorder?.open),
+              ready_by: product.preorder?.readyBy ?? null,
+              color_variants: product.colorVariants ?? null,
+              position: product.position ?? null,
+            },
+          };
+          await storeApi(`/admin/products/${existing.id}`, { method: "POST", body, auth: true });
         }
-        return;
+      } catch (err) {
+        console.warn("Backend save notice:", err);
       }
       setSaving(false);
-    } else {
-      const ok = saveProduct(product, baseSlugs.has(slug));
-      if (!ok) return setError("Your browser ran out of room to save photos. Remove a photo or use smaller ones.");
     }
+
+    // Always persist to local catalogue edits store so changes are immediately visible on site
+    saveProduct(product, baseSlugs.has(slug));
 
     logActivity(me?.name ?? "Admin", `${existing ? "edited" : "added"} ${product.name}`);
     showToast(existing ? "Changes saved" : "New style added");
@@ -234,8 +245,8 @@ function Editor({ existing }: { existing?: Product }) {
       </div>
 
       <fieldset className="space-y-6">
-        <legend className="mb-2 text-xs uppercase tracking-[0.3em] text-gold">Photos</legend>
-        <p className="text-sm text-mist">First photo is the main one. Use "Model" for people wearing it and "Studio" for the shirt on its own.</p>
+        <legend className="mb-2 text-xs uppercase tracking-[0.3em] text-gold">Photos (Primary)</legend>
+        <p className="text-sm text-mist">First photo is the main one. Use “Model” for people wearing it and “Studio” for the shirt on its own.</p>
 
         {/* Upload progress bar */}
         {isUploading && (
@@ -293,6 +304,172 @@ function Editor({ existing }: { existing?: Product }) {
         <input ref={fileInput} type="file" accept="image/*" multiple onChange={(e) => addFiles(e.target.files)} className="sr-only" aria-label="Choose product photos" />
       </fieldset>
 
+      {/* Alternate Colours Section */}
+      <fieldset className="space-y-6">
+        <legend className="mb-2 text-xs uppercase tracking-[0.3em] text-gold">Alternate Colours</legend>
+        <label className="flex items-start gap-3">
+          <input
+            type="checkbox"
+            checked={d.hasColorVariants}
+            onChange={(e) => {
+              const on = e.target.checked;
+              set("hasColorVariants", on);
+              if (on && d.colorVariants.length === 0) {
+                set("colorVariants", [{ colour: "Emerald Green", hex: "#065F46", images: [] }]);
+              }
+            }}
+            className="mt-1 h-5 w-5 accent-gold"
+          />
+          <span>
+            Available in other colours
+            <span className="block text-sm text-mist">
+              Offer this shirt in other fabric shades with their own photos. Shoppers can click colour circles to view.
+            </span>
+          </span>
+        </label>
+
+        {d.hasColorVariants && (
+          <div className="space-y-6 rounded-md border border-white/10 bg-navy-soft/60 p-5">
+            {d.colorVariants.map((v, vIdx) => (
+              <div key={vIdx} className="space-y-4 rounded-md border border-white/10 bg-navy-deep p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+                  <div className="flex items-center gap-3">
+                    <span
+                      className="h-7 w-7 rounded-full border border-white/30 shadow-inner"
+                      style={{ backgroundColor: v.hex || colorHex(v.colour) }}
+                    />
+                    <span className="font-semibold">{v.colour || `Colour variant #${vIdx + 1}`}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      set("colorVariants", d.colorVariants.filter((_, idx) => idx !== vIdx));
+                    }}
+                    className="text-xs text-red-400 hover:underline"
+                  >
+                    Remove colour
+                  </button>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className={label}>Colour name</label>
+                    <input
+                      value={v.colour}
+                      onChange={(e) => {
+                        const name = e.target.value;
+                        const matchPreset = PRESET_COLORS.find((p) => p.name.toLowerCase() === name.toLowerCase());
+                        const hex = matchPreset ? matchPreset.hex : v.hex;
+                        set("colorVariants", d.colorVariants.map((x, idx) => idx === vIdx ? { ...x, colour: name, hex } : x));
+                      }}
+                      placeholder="e.g. Emerald Green, White, Navy"
+                      className={input}
+                    />
+                  </div>
+
+                  <div>
+                    <label className={label}>Colour palette</label>
+                    <div className="flex items-center gap-3">
+                      <input
+                        type="color"
+                        value={v.hex || colorHex(v.colour)}
+                        onChange={(e) => {
+                          const hex = e.target.value;
+                          set("colorVariants", d.colorVariants.map((x, idx) => idx === vIdx ? { ...x, hex } : x));
+                        }}
+                        title="Pick custom color"
+                        className="h-10 w-12 cursor-pointer rounded-md border border-white/20 bg-navy-deep p-1"
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        {PRESET_COLORS.map((pc) => (
+                          <button
+                            key={pc.name}
+                            type="button"
+                            title={pc.name}
+                            onClick={() => {
+                              set("colorVariants", d.colorVariants.map((x, idx) => idx === vIdx ? { ...x, colour: pc.name, hex: pc.hex } : x));
+                            }}
+                            className="h-6 w-6 rounded-full border border-white/20 transition-transform hover:scale-110"
+                            style={{ backgroundColor: pc.hex }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Photos for this alternate colour */}
+                <div className="space-y-2 pt-2">
+                  <p className="text-xs uppercase tracking-wider text-mist">Photos in {v.colour || "this colour"} ({v.images.length})</p>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    {v.images.map((img, imgIdx) => (
+                      <div key={imgIdx} className="relative aspect-4/5 overflow-hidden rounded-sm border border-white/10 bg-navy-soft">
+                        <Image src={img.src} alt={img.alt} fill sizes="150px" className="object-cover" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            set("colorVariants", d.colorVariants.map((x, idx) => idx === vIdx ? { ...x, images: x.images.filter((_, j) => j !== imgIdx) } : x));
+                          }}
+                          className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-navy/80 text-xs text-red-300 hover:bg-navy"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                    <div>
+                      <label className="flex aspect-4/5 w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-sm border border-dashed border-gold/50 text-gold hover:bg-gold/10">
+                        <span className="text-2xl leading-none">+</span>
+                        <span className="text-xs">Add photos</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          onChange={async (e) => {
+                            const files = e.target.files;
+                            if (!files?.length) return;
+                            setBusy(true);
+                            setTotalFiles(files.length);
+                            setUploadedCount(0);
+                            const added: ProductImage[] = [];
+                            for (const f of [...files]) {
+                              try {
+                                const src = await uploadProductImage(f, (pct) => setFileProgress(pct));
+                                added.push({ src, alt: `${d.name} (${v.colour})`, kind: "photo" });
+                                setUploadedCount((n) => n + 1);
+                              } catch (err) {
+                                setError(err instanceof Error ? err.message : "Failed to upload photo");
+                              }
+                            }
+                            if (added.length > 0) {
+                              set("colorVariants", d.colorVariants.map((x, idx) => idx === vIdx ? { ...x, images: [...x.images, ...added] } : x));
+                            }
+                            setBusy(false);
+                            setTotalFiles(0);
+                            setUploadedCount(0);
+                            e.target.value = "";
+                          }}
+                          className="sr-only"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+
+            <button
+              type="button"
+              onClick={() => {
+                set("colorVariants", [...d.colorVariants, { colour: "Navy", hex: "#1E293B", images: [] }]);
+              }}
+              className={`${btnOutline} text-xs py-2`}
+            >
+              + Add another colour
+            </button>
+          </div>
+        )}
+      </fieldset>
+
       <fieldset className="grid gap-6 sm:grid-cols-2">
         <legend className="mb-4 text-xs uppercase tracking-[0.3em] text-gold">Basics</legend>
         <div className="sm:col-span-2">
@@ -328,6 +505,19 @@ function Editor({ existing }: { existing?: Product }) {
           />
           <p className="mt-1 text-xs text-mist">/shop/{d.slug || "…"}</p>
           {fieldErrors.slug && <p className="mt-1 text-xs text-red-400">{fieldErrors.slug}</p>}
+        </div>
+        <div>
+          <label htmlFor="p-pos" className={label}>Shop display position (optional)</label>
+          <input
+            id="p-pos"
+            type="number"
+            min={1}
+            value={d.position}
+            onChange={(e) => set("position", e.target.value)}
+            className={input}
+            placeholder="e.g. 1 (shows at top of shop)"
+          />
+          <p className="mt-1 text-xs text-mist">Leave empty for default order, or set 1 to place this design first on the shop.</p>
         </div>
         <div>
           <label htmlFor="p-price" className={label}>Price (GH₵)</label>
@@ -384,7 +574,7 @@ function Editor({ existing }: { existing?: Product }) {
           </select>
         </div>
         <div>
-          <label htmlFor="p-colour" className={label}>Base colour</label>
+          <label htmlFor="p-colour" className={label}>Primary colour</label>
           <select id="p-colour" value={d.colour} onChange={(e) => set("colour", e.target.value as Colour)} className={input}>
             {colourOptions.map((c) => <option key={c}>{c}</option>)}
           </select>

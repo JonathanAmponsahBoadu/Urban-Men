@@ -1,7 +1,7 @@
 // The one place the storefront reads products from.
 // With the shop backend connected (see lib/api.ts) products, prices and live stock come from Medusa.
 // Without it, or if the backend cannot be reached, the built-in demo products in src/data/products.ts are used.
-import { products as builtIn, type Colour, type Product, type ProductImage, type Sleeve } from "@/data/products";
+import { products as builtIn, type ColorVariant, type Colour, type Product, type ProductImage, type Sleeve } from "@/data/products";
 import { backendOn, storeApi } from "@/lib/api";
 import { SIZES, type Size, type StockBySize } from "@/lib/types";
 
@@ -9,6 +9,38 @@ export type ProductFilter = { sleeve?: Sleeve; colour?: Colour };
 
 export const sleeveOptions: Sleeve[] = ["Long sleeve", "Short sleeve"];
 export const colourOptions: Colour[] = ["White", "Cream", "Black", "Navy", "Blue", "Charcoal", "Pink", "Green"];
+
+export const PRESET_COLORS: { name: string; hex: string }[] = [
+  { name: "White", hex: "#FFFFFF" },
+  { name: "Black", hex: "#18181B" },
+  { name: "Navy", hex: "#1E293B" },
+  { name: "Emerald Green", hex: "#065F46" },
+  { name: "Deep Pink", hex: "#BE185D" },
+  { name: "Cream", hex: "#FDF6E2" },
+  { name: "Charcoal", hex: "#374151" },
+  { name: "Sky Blue", hex: "#38BDF8" },
+  { name: "Royal Blue", hex: "#1D4ED8" },
+  { name: "Wine / Burgundy", hex: "#831843" },
+  { name: "Gold / Ochre", hex: "#D97706" },
+  { name: "Olive", hex: "#4D7C0F" },
+  { name: "Earth Brown", hex: "#78350F" },
+];
+
+export function colorHex(colour: string): string {
+  const found = PRESET_COLORS.find((c) => c.name.toLowerCase() === colour.toLowerCase());
+  if (found) return found.hex;
+  const map: Record<string, string> = {
+    white: "#FFFFFF",
+    black: "#18181B",
+    navy: "#1E293B",
+    green: "#065F46",
+    pink: "#BE185D",
+    cream: "#FDF6E2",
+    charcoal: "#374151",
+    blue: "#38BDF8",
+  };
+  return map[colour.toLowerCase()] ?? "#C5A880";
+}
 
 /* ---------- backend -> Product ---------- */
 type ApiVariant = {
@@ -93,18 +125,23 @@ function fromApi(p: ApiProduct): Product {
     features: Array.isArray(m.features) ? (m.features as string[]) : [],
     price,
     stock,
+    position: typeof m.position === "number" ? m.position : undefined,
+    colorVariants: Array.isArray(m.color_variants) ? (m.color_variants as ColorVariant[]) : undefined,
     preorder: preorder ? { open: true, readyBy: str(m.ready_by) } : undefined,
     images: images.length ? images : [{ src: "/brand/logo-monogram-white.png", alt: p.title, kind: "flat" }],
   };
 }
 
-/** Keep the launch order from the demo list; designs added later follow, newest last. */
+/** Keep position ordering first; then launch order from the catalogue list; designs added later follow. */
 function sortLikeCatalogue(list: Product[]) {
-  const rank = (p: Product) => {
-    const i = builtIn.findIndex((b) => b.slug === p.slug);
-    return i === -1 ? builtIn.length : i;
-  };
-  return [...list].sort((a, b) => rank(a) - rank(b));
+  return [...list].sort((a, b) => {
+    const posA = a.position ?? 9999;
+    const posB = b.position ?? 9999;
+    if (posA !== posB) return posA - posB;
+    const i = builtIn.findIndex((x) => x.slug === a.slug);
+    const j = builtIn.findIndex((x) => x.slug === b.slug);
+    return (i === -1 ? builtIn.length : i) - (j === -1 ? builtIn.length : j);
+  });
 }
 
 async function loadAll(): Promise<Product[]> {

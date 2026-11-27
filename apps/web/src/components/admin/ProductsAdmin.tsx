@@ -141,8 +141,10 @@ export function ProductsAdmin() {
                   <div>
                     <Link href={`/admin/products/${p.slug}`} className="font-display text-xl hover:text-gold">{displayName(p)}</Link>{p.localName && <p className="text-xs text-mist">{p.name}</p>}
                     <p className="text-sm text-mist">
-                      {p.sleeve} · {p.colour} · {totalStock(p)} in stock · {p.includesTrousers === false ? "shirt only" : "with trousers"}
-                      {!isBase && <span className="ml-2 rounded-full bg-gold/15 px-2 py-0.5 text-xs text-gold">New</span>}
+                      {p.sleeve} · {p.colour} · {totalStock(p)} in stock
+                      {p.position ? <span className="ml-2 rounded-full bg-gold/15 px-2 py-0.5 text-xs text-gold">Pos #{p.position}</span> : null}
+                      {p.colorVariants?.length ? <span className="ml-2 rounded-full bg-white/10 px-2 py-0.5 text-xs text-ivory">+{p.colorVariants.length} colours</span> : null}
+                      {!isBase && <span className="ml-2 rounded-full bg-gold/15 px-2 py-0.5 text-xs text-gold">Custom</span>}
                     </p>
                     <p className="text-sm text-gold">{formatPrice(p.price) ?? "No price"}</p>
                   </div>

@@ -11,12 +11,20 @@ export type ProductImage = {
   kind?: "photo" | "flat" | "detail" | "video";
 };
 
+export type ColorVariant = {
+  colour: string;
+  hex: string;
+  images: ProductImage[];
+};
+
 export type Product = {
   slug: string;
   /** Medusa product ID, populated when the backend is connected */
   id?: string;
   /** Medusa variant IDs keyed by size, populated when the backend is connected */
   variantIds?: Partial<Record<import("@/lib/types").Size, string>>;
+  /** Display position on the shop (1 = first) */
+  position?: number;
   name: string;
   /** e.g. Twi word for royalty, wisdom, the sun */
   localName?: string;
@@ -28,6 +36,8 @@ export type Product = {
   /** Matching trousers come with the shirt unless this is false (the product page then says "shirt only"). */
   includesTrousers?: boolean;
   colour: Colour;
+  /** Optional alternate colors with photos */
+  colorVariants?: ColorVariant[];
   badge?: Badge;
   /** previous price, shown crossed out next to the current one */
   compareAtPrice?: number;

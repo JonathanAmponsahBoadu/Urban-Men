@@ -237,24 +237,24 @@ export function sendMessage(userId: string, from: string, subject: string, body:
 }
 
 /* ---------- cart & wishlist ---------- */
-export function addToCart(slug: string, size: Size, qty = 1) {
+export function addToCart(slug: string, size: Size, qty = 1, colour?: string) {
   cartStore.update((items) => {
-    const found = items.find((i) => i.slug === slug && i.size === size);
+    const found = items.find((i) => i.slug === slug && i.size === size && i.colour === colour);
     if (found) return items.map((i) => (i === found ? { ...i, qty: i.qty + qty } : i));
-    return [...items, { slug, size, qty }];
+    return [...items, { slug, size, qty, ...(colour ? { colour } : {}) }];
   });
 }
 
-export function setCartQty(slug: string, size: Size, qty: number) {
+export function setCartQty(slug: string, size: Size, qty: number, colour?: string) {
   cartStore.update((items) =>
     qty <= 0
-      ? items.filter((i) => !(i.slug === slug && i.size === size))
-      : items.map((i) => (i.slug === slug && i.size === size ? { ...i, qty } : i)),
+      ? items.filter((i) => !(i.slug === slug && i.size === size && (!colour || i.colour === colour)))
+      : items.map((i) => (i.slug === slug && i.size === size && (!colour || i.colour === colour) ? { ...i, qty } : i)),
   );
 }
 
-export function removeFromCart(slug: string, size: Size) {
-  setCartQty(slug, size, 0);
+export function removeFromCart(slug: string, size: Size, colour?: string) {
+  setCartQty(slug, size, 0, colour);
 }
 
 export function toggleWishlist(slug: string) {

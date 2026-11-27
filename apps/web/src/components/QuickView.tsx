@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { CloseIcon } from "@/components/icons";
 import { Stars } from "@/components/Stars";
 import type { Product } from "@/data/products";
+import { colorHex } from "@/lib/catalogue";
 import { displayName, firstAvailableSize, formatPrice, isPreorder, stockLabel, summarizeReviews, unitsFor } from "@/lib/format";
 import { useStore } from "@/lib/storage";
 import { addToCart, cartStore, reviewsStore } from "@/lib/stores";
@@ -18,6 +19,17 @@ export function QuickView({ product, onClose }: { product: Product; onClose: () 
   const cart = useStore(cartStore);
   const reviews = useStore(reviewsStore);
   const [chosen, setChosen] = useState<Size | undefined>();
+  const [selectedColour, setSelectedColour] = useState<string>(product.colour);
+
+  const baseColor = { name: product.colour, hex: colorHex(product.colour), images: product.images };
+  const variants = (product.colorVariants ?? []).map((v) => ({
+    name: v.colour,
+    hex: v.hex || colorHex(v.colour),
+    images: v.images,
+  }));
+  const allColors = [baseColor, ...variants];
+  const activeColor = allColors.find((c) => c.name.toLowerCase() === selectedColour.toLowerCase()) ?? baseColor;
+  const currentImage = activeColor.images[0]?.src ?? product.images[0].src;
 
   useEffect(() => {
     const prev = document.body.style.overflow;
@@ -41,13 +53,13 @@ export function QuickView({ product, onClose }: { product: Product; onClose: () 
     <div role="dialog" aria-modal="true" aria-label={`Quick view: ${name}`} className="fixed inset-0 z-80 flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
       <div className="no-scrollbar grid max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-sm border border-white/15 bg-navy-deep shadow-2xl sm:grid-cols-2" onClick={(e) => e.stopPropagation()}>
         <div className="relative aspect-4/5 bg-navy-soft sm:aspect-auto sm:min-h-[26rem]">
-          <Image src={product.images[0].src} alt={product.images[0].alt} fill sizes="(min-width: 640px) 24rem, 95vw" className="object-cover" />
+          <Image src={currentImage} alt={product.images[0].alt} fill sizes="(min-width: 640px) 24rem, 95vw" className="object-cover" />
         </div>
         <div className="relative p-6">
           <button type="button" onClick={onClose} aria-label="Close quick view" className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full hover:bg-white/10">
             <CloseIcon className="h-5 w-5" />
           </button>
-          <p className="text-xs uppercase tracking-[0.3em] text-gold">{product.sleeve} · {product.colour}</p>
+          <p className="text-xs uppercase tracking-[0.3em] text-gold">{product.sleeve} · {selectedColour}</p>
           <h2 className="mt-2 pr-8 font-display text-3xl leading-tight">{name}</h2>
           {product.localName && <p className="mt-1 text-sm text-mist">{product.name}{product.localMeaning ? ` · “${product.localMeaning}”` : ""}</p>}
           <div className="mt-2 flex items-center gap-2 text-sm text-mist">
@@ -56,6 +68,28 @@ export function QuickView({ product, onClose }: { product: Product; onClose: () 
           <p className="mt-4 text-3xl font-semibold text-gold">{price ?? "Ask for price"}</p>
           <p className={`mt-1 text-sm ${stock.tone === "ok" ? "text-emerald-700 dark:text-emerald-300" : stock.tone === "low" ? "text-amber-700 dark:text-amber-300" : "text-red-700 dark:text-red-300"}`}>{stock.text}</p>
           <p className="mt-4 text-mist">{product.note}.</p>
+
+          {allColors.length > 1 && (
+            <div className="mt-4">
+              <p className="mb-2 text-xs uppercase tracking-[0.25em] text-mist">
+                Colour: <span className="font-semibold normal-case tracking-normal text-gold">{selectedColour}</span>
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {allColors.map((c) => (
+                  <button
+                    key={c.name}
+                    type="button"
+                    onClick={() => setSelectedColour(c.name)}
+                    title={c.name}
+                    className={`h-7 w-7 rounded-full border transition-all ${
+                      selectedColour.toLowerCase() === c.name.toLowerCase() ? "scale-110 border-white/50 ring-2 ring-gold" : "border-white/20 opacity-80 hover:opacity-100"
+                    }`}
+                    style={{ backgroundColor: c.hex }}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
 
           <fieldset className="mt-5">
             <legend className="mb-2 text-xs uppercase tracking-[0.25em] text-mist">Size</legend>
@@ -78,8 +112,8 @@ export function QuickView({ product, onClose }: { product: Product; onClose: () 
               disabled={!size || room < 1}
               onClick={() => {
                 if (!size) return;
-                addToCart(product.slug, size, 1);
-                showToast(`${name} (${size}) added to cart`, { href: "/cart", label: "View cart" });
+                addToCart(product.slug, size, 1, selectedColour);
+                showToast(`${name} (${size}${selectedColour ? ` · ${selectedColour}` : ""}) added to cart`, { href: "/cart", label: "View cart" });
                 onClose();
               }}
               className={btnPrimary}

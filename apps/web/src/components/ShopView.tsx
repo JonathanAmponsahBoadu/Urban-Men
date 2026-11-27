@@ -98,7 +98,13 @@ export function ShopView() {
       (query.max === undefined || (p.price !== undefined && p.price <= query.max)) &&
       (!needle || [p.name, p.localName ?? "", p.localMeaning ?? "", p.note, p.description, p.colour, p.sleeve ?? "", ...p.features].join(" ").toLowerCase().includes(needle)),
   );
-  if (query.sort !== "featured") {
+  if (query.sort === "featured") {
+    products = [...products].sort((a, b) => {
+      const posA = a.position ?? 9999;
+      const posB = b.position ?? 9999;
+      return posA - posB;
+    });
+  } else {
     products = [...products].sort((a, b) => {
       const pa = a.price ?? Number.POSITIVE_INFINITY;
       const pb = b.price ?? Number.POSITIVE_INFINITY;

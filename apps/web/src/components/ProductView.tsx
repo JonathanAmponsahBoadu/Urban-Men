@@ -13,6 +13,7 @@ import { SizeChart } from "@/components/SizeChart";
 import { Stars } from "@/components/Stars";
 import { recommendSize } from "@/data/sizing";
 import { whatsappUrl } from "@/data/site";
+import { colorHex } from "@/lib/catalogue";
 import { displayName, firstAvailableSize, formatPrice, fullName, isPreorder, orderable, stockLabel, summarizeReviews, unitsFor } from "@/lib/format";
 import { useHydrated, useStore } from "@/lib/storage";
 import { addToCart, cartStore, recentStore, reviewsStore, toggleWishlist, trackRecentlyViewed, useCurrentUser, wishlistStore } from "@/lib/stores";
@@ -35,10 +36,15 @@ export function ProductView({ slug }: { slug: string }) {
   const recent = useStore(recentStore);
 
   const [chosen, setChosen] = useState<Size | undefined>();
+  const [selectedColour, setSelectedColour] = useState<string>(product?.colour ?? "White");
   const [qty, setQty] = useState(1);
   const [tab, setTab] = useState<Tab>("details");
   const [barVisible, setBarVisible] = useState(false);
   const cta = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (product?.colour) setSelectedColour(product.colour);
+  }, [product?.colour]);
 
   // remember this product as recently viewed
   useEffect(() => {
@@ -91,10 +97,25 @@ export function ProductView({ slug }: { slug: string }) {
     .slice(0, 3);
   const recentProducts = recent.filter((s) => s !== slug).flatMap((s) => all.find((p) => p.slug === s) ?? []).slice(0, 4);
 
+  const baseColor = product ? { name: product.colour, hex: colorHex(product.colour), images: product.images } : undefined;
+  const variants = (product?.colorVariants ?? []).map((v) => ({
+    name: v.colour,
+    hex: v.hex || colorHex(v.colour),
+    images: v.images,
+  }));
+  const allColors = baseColor ? [baseColor, ...variants] : [];
+  const activeColor = allColors.find((c) => c.name.toLowerCase() === selectedColour.toLowerCase()) ?? baseColor;
+  const galleryImages = activeColor && activeColor.images.length > 0 ? activeColor.images : (product?.images ?? []);
+
   const add = () => {
     if (!size || room < 1) return;
-    addToCart(slug, size, n);
-    showToast(`${n} × ${name} (${size}) ${preorder ? "pre-ordered, added to cart" : "added to cart"}`, { href: "/cart", label: "View cart" });
+    addToCart(slug, size, n, selectedColour);
+    showToast(
+      `${n} × ${name} (${size}${selectedColour ? ` · ${selectedColour}` : ""}) ${
+        preorder ? "pre-ordered, added to cart" : "added to cart"
+      }`,
+      { href: "/cart", label: "View cart" },
+    );
   };
 
   const goTab = (t: Tab) => {
@@ -118,7 +139,7 @@ export function ProductView({ slug }: { slug: string }) {
 
       <div className="mt-8 grid gap-10 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16">
         <div className="lg:sticky lg:top-28 lg:self-start">
-          <ProductGallery key={slug} images={product.images} name={fullName(product)} />
+          <ProductGallery key={`${slug}-${selectedColour}`} images={galleryImages} name={fullName(product)} />
           <p className="mt-3 text-center text-xs text-mist">Swipe or use the arrows to see the model and the shirt on its own. Tap a photo to zoom.</p>
         </div>
 
@@ -165,6 +186,37 @@ export function ProductView({ slug }: { slug: string }) {
                 <Link href="/pre-order" className="text-gold underline-offset-4 hover:underline">How pre-orders work</Link>
               </span>
             </p>
+          )}
+
+          {allColors.length > 1 && (
+            <div className="mt-8">
+              <div className="mb-3 flex items-center justify-between text-xs uppercase tracking-[0.25em] text-mist">
+                <span>Available in other colours</span>
+                <span className="font-semibold normal-case tracking-normal text-gold">{selectedColour}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                {allColors.map((c) => {
+                  const isSelected = selectedColour.toLowerCase() === c.name.toLowerCase();
+                  return (
+                    <button
+                      key={c.name}
+                      type="button"
+                      onClick={() => setSelectedColour(c.name)}
+                      title={c.name}
+                      aria-label={`Select colour: ${c.name}`}
+                      className={`group relative flex h-10 w-10 items-center justify-center rounded-full transition-all ${
+                        isSelected ? "scale-110 ring-2 ring-gold ring-offset-2 ring-offset-navy" : "opacity-80 hover:opacity-100 hover:scale-105"
+                      }`}
+                    >
+                      <span
+                        className="h-8 w-8 rounded-full border border-white/20 shadow-inner"
+                        style={{ backgroundColor: c.hex }}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           )}
 
           <fieldset className="mt-8">
