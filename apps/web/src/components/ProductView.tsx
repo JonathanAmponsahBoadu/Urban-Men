@@ -269,14 +269,26 @@ export function ProductView({ slug }: { slug: string }) {
               <HeartIcon className="h-5 w-5" filled={liked} /> {liked ? "Saved" : "Wishlist"}
             </button>
           </div>
-          <a href={whatsappUrl(`Hello Urban Men, I would like to ${preorder ? "pre-order" : "order"} ${fullName(product)}${size ? `, size ${size}` : ""}, quantity ${n}.`)} className={`${btnOutline} mt-3 w-full`}>
+          <a
+            href={whatsappUrl(
+              `Hello Urban Men, I would like to ${preorder ? "pre-order" : "order"} ${fullName(product)}${
+                selectedColour !== product.colour ? ` (${selectedColour})` : ""
+              }${size ? `, size ${size}` : ""}, quantity ${n}.\nhttps://urban-men.vercel.app/shop/${slug}`,
+            )}
+            className={`${btnOutline} mt-3 w-full`}
+          >
             {preorder ? "Pre-order on WhatsApp" : "Order on WhatsApp"}
           </a>
 
           {!preorder && (soldOut || (size && units < 1)) && <StockAlert slug={slug} size={size} userId={currentUser?.id} />}
 
           <ul className="mt-8 divide-y divide-white/10 rounded-md border border-white/10 text-sm">
-            <li className="flex gap-3 px-4 py-3"><span className="text-gold" aria-hidden>🚚</span><span><span className="font-semibold">Delivery:</span> cost and time confirmed with you for your location.</span></li>
+            <li className="flex items-start gap-3 px-4 py-3">
+              <svg viewBox="0 0 24 24" fill="currentColor" className="mt-0.5 h-5 w-5 shrink-0 text-gold" aria-hidden>
+                <path d="M18.92 6.01C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM5 11l1.5-4.5h11L19 11H5z" />
+              </svg>
+              <span><span className="font-semibold">Delivery:</span> cost and time confirmed with you for your location.</span>
+            </li>
             <li className="flex gap-3 px-4 py-3"><span className="text-gold" aria-hidden>↩</span><span><span className="font-semibold">Returns:</span> ask within <ReturnWindow /> of receiving it. <Link href="/delivery-returns" className="text-gold underline-offset-4 hover:underline">Details</Link></span></li>
             <li className="flex gap-3 px-4 py-3"><span className="text-gold" aria-hidden>✂</span><span><span className="font-semibold">Different fit or colour?</span> <Link href="/custom-style" className="text-gold underline-offset-4 hover:underline">Request a custom style</Link>.</span></li>
           </ul>

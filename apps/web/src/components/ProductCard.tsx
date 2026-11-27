@@ -25,6 +25,7 @@ export function ProductCard({ product }: { product: Product }) {
   const cart = useStore(cartStore);
   const [picker, setPicker] = useState(false);
   const [quick, setQuick] = useState(false);
+  const [selectedColour, setSelectedColour] = useState<string>(product.colour);
   const frame = useRef<HTMLDivElement>(null);
 
   // close the size picker on outside click / Escape
@@ -42,7 +43,17 @@ export function ProductCard({ product }: { product: Product }) {
     };
   }, [picker]);
 
-  const [main, second] = product.images;
+  const baseColor = { name: product.colour, hex: colorHex(product.colour), images: product.images };
+  const variants = (product.colorVariants ?? []).map((v) => ({
+    name: v.colour,
+    hex: v.hex || colorHex(v.colour),
+    images: v.images,
+  }));
+  const allColors = [baseColor, ...variants];
+  const activeColor = allColors.find((c) => c.name.toLowerCase() === selectedColour.toLowerCase()) ?? baseColor;
+  const activeImages = activeColor.images.length > 0 ? activeColor.images : product.images;
+
+  const [main, second] = activeImages;
   // Only swap to a second *photo* on hover (e.g. back view), never to a flat shot.
   const hover = second?.kind === "photo" ? second : undefined;
   const price = formatPrice(product.price);
@@ -51,16 +62,21 @@ export function ProductCard({ product }: { product: Product }) {
   const soldOut = !orderable(product);
   const preorder = isPreorder(product);
   const name = displayName(product);
-  const order = whatsappUrl(`Hello Urban Men, I would like to ${preorder ? "pre-order" : "order"} ${fullName(product)}.`);
+  const productUrl = `https://urban-men.vercel.app/shop/${product.slug}`;
+  const order = whatsappUrl(
+    `Hello Urban Men, I would like to ${preorder ? "pre-order" : "order"} ${fullName(product)}${
+      selectedColour !== product.colour ? ` (${selectedColour})` : ""
+    }.\n${productUrl}`,
+  );
 
   const roomFor = (s: Size) =>
-    unitsFor(product, s) - (cart.find((i) => i.slug === product.slug && i.size === s)?.qty ?? 0);
+    unitsFor(product, s) - (cart.find((i) => i.slug === product.slug && i.size === s && (!i.colour || i.colour === selectedColour))?.qty ?? 0);
 
   const quickAdd = (s: Size) => {
     if (roomFor(s) < 1) return;
-    addToCart(product.slug, s, 1);
+    addToCart(product.slug, s, 1, selectedColour);
     setPicker(false);
-    showToast(`${name} (${s}) added to cart`, { href: "/cart", label: "View cart" });
+    showToast(`${name} (${s}${allColors.length > 1 ? ` · ${selectedColour}` : ""}) added to cart`, { href: "/cart", label: "View cart" });
   };
 
   return (
@@ -163,13 +179,30 @@ export function ProductCard({ product }: { product: Product }) {
         </h3>
       </Link>
       <p className="mt-1 text-sm text-mist">{product.note}</p>
-      {product.colorVariants && product.colorVariants.length > 0 && (
-        <div className="mt-2 flex items-center gap-1.5" title={`Available in ${product.colorVariants.length + 1} colours`}>
-          <span className="h-3 w-3 rounded-full border border-white/20 shadow-xs" style={{ backgroundColor: colorHex(product.colour) }} />
-          {product.colorVariants.slice(0, 4).map((v) => (
-            <span key={v.colour} className="h-3 w-3 rounded-full border border-white/20 shadow-xs" style={{ backgroundColor: v.hex || colorHex(v.colour) }} />
-          ))}
-          <span className="text-[0.7rem] text-mist ml-1">+{product.colorVariants.length} colour{product.colorVariants.length > 1 ? "s" : ""}</span>
+      {allColors.length > 1 && (
+        <div className="mt-2.5 space-y-1.5">
+          <p className="text-xs text-mist">
+            Available in other colours: <span className="font-medium text-gold">{selectedColour}</span>
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {allColors.map((c) => {
+              const active = selectedColour.toLowerCase() === c.name.toLowerCase();
+              return (
+                <button
+                  key={c.name}
+                  type="button"
+                  onClick={() => setSelectedColour(c.name)}
+                  title={c.name}
+                  aria-label={`Preview ${c.name}`}
+                  aria-pressed={active}
+                  className={`h-5 w-5 rounded-full border transition-transform ${
+                    active ? "scale-110 border-white/60 ring-2 ring-gold ring-offset-1 ring-offset-navy" : "border-white/25 opacity-85 hover:scale-105 hover:opacity-100"
+                  }`}
+                  style={{ backgroundColor: c.hex }}
+                />
+              );
+            })}
+          </div>
         </div>
       )}
 
