@@ -28,6 +28,7 @@ export function ProductsAdmin() {
   const [picked, setPicked] = useState<string[]>([]);
   const [bulkPrice, setBulkPrice] = useState("");
   const [bulkStock, setBulkStock] = useState("");
+  const [pendingDelete, setPendingDelete] = useState<{ slug: string; name: string; isBase: boolean } | null>(null);
 
   const toInt = (v: string) => Math.max(0, Math.floor(Number(v) || 0));
   const toMoney = (v: string) => Math.max(0, Math.round((Number(v) || 0) * 100) / 100);
@@ -209,13 +210,7 @@ export function ProductsAdmin() {
                   <button
                     type="button"
                     className="text-sm text-mist underline-offset-4 hover:text-red-300 hover:underline"
-                    onClick={() => {
-                      if (window.confirm(`Delete “${p.name}”? ${isBase ? "You can restore built-in products later." : "This cannot be undone."}`)) {
-                        deleteProduct(p.slug, isBase);
-                        logActivity(who, `deleted ${p.name}`);
-                        showToast("Product deleted");
-                      }
-                    }}
+                    onClick={() => setPendingDelete({ slug: p.slug, name: p.name, isBase })}
                   >
                     Delete
                   </button>
@@ -235,6 +230,35 @@ export function ProductsAdmin() {
               <li key={slug}><button type="button" className={btnOutline} onClick={() => restoreBaseProduct(slug)}>Restore {slug}</button></li>
             ))}
           </ul>
+        </div>
+      )}
+
+      {pendingDelete && (
+        <div role="dialog" aria-modal="true" aria-label="Confirm deletion" className="fixed inset-0 z-90 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-md border border-gold/30 bg-navy-deep p-6 shadow-2xl">
+            <p className="text-xs uppercase tracking-[0.25em] text-red-400">Delete design</p>
+            <h3 className="mt-1 font-display text-2xl">Delete “{pendingDelete.name}”?</h3>
+            <p className="mt-2 text-sm text-mist">
+              {pendingDelete.isBase ? "You can restore built-in products later from the deleted list." : "This cannot be undone."}
+            </p>
+            <div className="mt-6 flex flex-wrap justify-end gap-3">
+              <button type="button" onClick={() => setPendingDelete(null)} className={btnGhost}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  deleteProduct(pendingDelete.slug, pendingDelete.isBase);
+                  logActivity(who, `deleted ${pendingDelete.name}`);
+                  showToast("Product deleted");
+                  setPendingDelete(null);
+                }}
+                className="rounded-full bg-red-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

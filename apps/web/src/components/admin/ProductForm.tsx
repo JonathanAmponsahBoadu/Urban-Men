@@ -120,6 +120,7 @@ function Editor({ existing }: { existing?: Product }) {
       if (!href || href.startsWith("#") || anchor.target === "_blank") return;
       e.preventDefault();
       e.stopPropagation();
+      e.stopImmediatePropagation();
       setPendingHref(href);
     };
     window.addEventListener("beforeunload", onBeforeUnload);
@@ -192,6 +193,13 @@ function Editor({ existing }: { existing?: Product }) {
       return setError("The old price should be higher than the current price, or leave it empty.");
 
     const position = d.position.trim() ? Math.max(1, Math.floor(Number(d.position))) : undefined;
+    if (position !== undefined) {
+      const conflict = all.find((p) => p.slug !== slug && p.position === position);
+      if (conflict) {
+        setFieldErrors({ position: `Already used by "${conflict.name}".` });
+        return setError(`Position #${position} is already taken by "${conflict.name}". Choose a different position.`);
+      }
+    }
 
     const colorVariants = d.hasColorVariants && d.colorVariants.length > 0
       ? d.colorVariants.filter((v) => v.colour.trim() && v.images.length > 0)
@@ -550,10 +558,11 @@ function Editor({ existing }: { existing?: Product }) {
             min={1}
             value={d.position}
             onChange={(e) => set("position", e.target.value)}
-            className={input}
+            className={`${input} ${fieldErrors.position ? "border-red-400" : ""}`}
             placeholder="e.g. 1 (shows at top of shop)"
           />
           <p className="mt-1 text-xs text-mist">Leave empty for default order, or set 1 to place this design first on the shop.</p>
+          {fieldErrors.position && <p className="mt-1 text-xs text-red-400">{fieldErrors.position}</p>}
         </div>
         <div>
           <label htmlFor="p-price" className={label}>Price (GH₵)</label>
@@ -668,11 +677,12 @@ function Editor({ existing }: { existing?: Product }) {
       </div>
 
       {pendingHref && (
-        <div role="dialog" aria-modal="true" aria-label="Unsaved changes" className="fixed inset-0 z-90 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-md rounded-md border border-white/15 bg-navy-deep p-6 shadow-2xl">
-            <h3 className="font-display text-2xl">Save unsaved changes?</h3>
+        <div role="dialog" aria-modal="true" aria-label="Unsaved changes" className="fixed inset-0 z-90 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-md border border-gold/30 bg-navy-deep p-6 shadow-2xl">
+            <p className="text-xs uppercase tracking-[0.25em] text-gold">Unsaved changes</p>
+            <h3 className="mt-1 font-display text-2xl">Save before leaving?</h3>
             <p className="mt-2 text-sm text-mist">
-              You have unsaved changes on this shirt. Would you like to save them before leaving?
+              You have unsaved edits on <span className="font-semibold text-ivory">{d.name || "this shirt"}</span>. Would you like to save them before leaving?
             </p>
             <div className="mt-6 flex flex-wrap justify-end gap-3">
               <button
