@@ -42,7 +42,7 @@ export function PreorderView() {
 
       <h2 className="mt-16 font-display text-3xl md:text-4xl">Open for pre-order</h2>
       {products.length > 0 ? (
-        <div className="mt-8 grid gap-x-6 gap-y-12 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-8 grid grid-cols-2 gap-x-4 gap-y-10 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 sm:gap-x-6 sm:gap-y-12">
           {products.map((p) => (
             <ProductCard key={p.slug} product={p} />
           ))}

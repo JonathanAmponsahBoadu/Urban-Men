@@ -12,7 +12,7 @@ import { totalStock } from "@/lib/format";
 import { btnOutline, input } from "@/lib/ui";
 
 type Sort = "featured" | "price-asc" | "price-desc";
-const PAGE_SIZE = 6;
+const PAGE_SIZE = 15;
 
 function pick<T extends string>(value: string | null, allowed: readonly T[]): T | undefined {
   return allowed.find((a) => a === value);
@@ -149,7 +149,7 @@ export function ShopView() {
   const group = "text-xs uppercase tracking-[0.25em] text-mist";
 
   return (
-    <main className="mx-auto max-w-7xl px-4 pb-20 pt-4 md:px-10 md:pt-5">
+    <main className="mx-auto max-w-7xl 2xl:max-w-[92rem] px-4 pb-20 pt-4 md:px-8 md:pt-5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5 border-b border-white/10 pb-3">
         <h1 className="w-full font-display text-2xl sm:mr-auto sm:w-auto leading-none md:text-3xl">
           {query.q ? <>Results for “{query.q}”</> : <>Shop <em className="text-gold">apparels</em></>}
@@ -266,7 +266,7 @@ export function ShopView() {
 
       {products.length > 0 ? (
         <>
-          <div ref={gridRef} className="mt-5 grid scroll-mt-20 gap-x-6 gap-y-12 sm:grid-cols-2 lg:grid-cols-3">
+          <div ref={gridRef} className="mt-5 grid scroll-mt-20 grid-cols-2 gap-x-4 gap-y-10 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 sm:gap-x-6 sm:gap-y-12">
             {shown.map((p) => (
               <ProductCard key={p.slug} product={p} />
             ))}

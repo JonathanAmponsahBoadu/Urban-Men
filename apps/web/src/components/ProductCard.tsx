@@ -15,7 +15,7 @@ import { addToCart, cartStore, reviewsStore, toggleWishlist, wishlistStore } fro
 import { showToast } from "@/lib/toast";
 import { SIZES, type Size } from "@/lib/types";
 
-const sizes = "(min-width: 1024px) 30vw, (min-width: 640px) 45vw, 90vw";
+const sizes = "(min-width: 1280px) 20vw, (min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw";
 const iconBtn = "flex h-10 w-10 items-center justify-center rounded-full backdrop-blur transition-colors";
 
 export function ProductCard({ product }: { product: Product }) {

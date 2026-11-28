@@ -6,14 +6,14 @@ import { ShopIcon } from "@/components/icons";
 import { ProductCard } from "@/components/ProductCard";
 import { btnOutline } from "@/lib/ui";
 
-const SHOWN = 6;
+const SHOWN = 15;
 
 export function Collection() {
   const products = useProducts();
   const shown = products.slice(0, SHOWN);
   return (
     <section id="collection" className="scroll-mt-16 bg-navy-deep py-10 md:py-14">
-      <div className="mx-auto max-w-7xl px-4 md:px-10">
+      <div className="mx-auto max-w-7xl 2xl:max-w-[92rem] px-4 md:px-8">
         <div className="mb-8 flex items-end justify-between gap-4">
           <div>
             <p className="text-xs uppercase tracking-[0.4em] text-gold">The collection</p>
@@ -28,7 +28,7 @@ export function Collection() {
             <ShopIcon className="h-4 w-4" /> Shop all
           </Link>
         </div>
-        <div className="grid gap-x-6 gap-y-12 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-2 gap-x-4 gap-y-10 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 sm:gap-x-6 sm:gap-y-12">
           {shown.map((p) => (
             <ProductCard key={p.slug} product={p} />
           ))}
