@@ -2,7 +2,7 @@
 import type { Size, StockBySize } from "@/lib/types";
 
 export type Sleeve = "Short sleeve" | "Long sleeve";
-export type Colour = "Pink" | "White" | "Green" | "Cream" | "Black" | "Navy" | "Charcoal" | "Blue";
+export type Colour = "Pink" | "White" | "Green" | "Cream" | "Black" | "Navy" | "Charcoal" | "Blue" | (string & {});
 export type Badge = "New" | "Signature" | "Popular" | "Limited edition";
 
 export type ProductImage = {
@@ -36,6 +36,8 @@ export type Product = {
   /** Matching trousers come with the shirt unless this is false (the product page then says "shirt only"). */
   includesTrousers?: boolean;
   colour: Colour;
+  /** Custom hex override for the primary colour circle (e.g. "#a3262a"). Falls back to the preset map. */
+  colourHex?: string;
   /** Optional alternate colors with photos */
   colorVariants?: ColorVariant[];
   badge?: Badge;

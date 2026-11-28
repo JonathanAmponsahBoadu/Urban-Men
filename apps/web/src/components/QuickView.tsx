@@ -21,7 +21,7 @@ export function QuickView({ product, onClose }: { product: Product; onClose: () 
   const [chosen, setChosen] = useState<Size | undefined>();
   const [selectedColour, setSelectedColour] = useState<string>(product.colour);
 
-  const baseColor = { name: product.colour, hex: colorHex(product.colour), images: product.images };
+  const baseColor = { name: product.colour, hex: product.colourHex || colorHex(product.colour), images: product.images };
   const variants = (product.colorVariants ?? []).map((v) => ({
     name: v.colour,
     hex: v.hex || colorHex(v.colour),

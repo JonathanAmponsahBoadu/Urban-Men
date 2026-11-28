@@ -43,7 +43,7 @@ export function ProductCard({ product }: { product: Product }) {
     };
   }, [picker]);
 
-  const baseColor = { name: product.colour, hex: colorHex(product.colour), images: product.images };
+  const baseColor = { name: product.colour, hex: product.colourHex || colorHex(product.colour), images: product.images };
   const variants = (product.colorVariants ?? []).map((v) => ({
     name: v.colour,
     hex: v.hex || colorHex(v.colour),

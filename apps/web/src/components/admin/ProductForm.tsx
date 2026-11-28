@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { saveProduct, useAllProducts, useBaseSlugs } from "@/components/CatalogueProvider";
 import { backendOn, storeApi } from "@/lib/api";
 import type { Badge, ColorVariant, Colour, Product, ProductImage, Sleeve } from "@/data/products";
-import { colorHex, colourOptions, PRESET_COLORS, sleeveOptions } from "@/lib/catalogue";
+import { colorHex, PRESET_COLORS, sleeveOptions } from "@/lib/catalogue";
 import { uploadProductImage } from "@/lib/images";
 import { logActivity, useCurrentUser } from "@/lib/stores";
 import { showToast } from "@/lib/toast";
@@ -39,6 +39,7 @@ type Draft = {
   images: ProductImage[];
   hasColorVariants: boolean;
   colorVariants: ColorVariant[];
+  colourHex: string;
 };
 
 /** Map Medusa / API field names to human-readable labels for inline errors. */
@@ -62,6 +63,7 @@ function nextAvailablePosition(all: Product[]): number {
 }
 
 function toDraft(p?: Product, autoPosition?: number): Draft {
+  const initColour = p?.colour ?? "White";
   return {
     name: p?.name ?? "",
     localName: p?.localName ?? "",
@@ -73,11 +75,12 @@ function toDraft(p?: Product, autoPosition?: number): Draft {
     note: p?.note ?? "",
     description: p?.description ?? "",
     sleeve: p?.sleeve ?? "Long sleeve",
-    colour: p?.colour ?? "White",
+    colour: initColour,
+    colourHex: p?.colourHex ?? (p?.colour ? colorHex(p.colour) : "#FFFFFF"),
     price: p?.price !== undefined ? String(p.price) : "",
     compareAt: p?.compareAtPrice !== undefined ? String(p.compareAtPrice) : "",
     badge: p?.badge ?? "",
-    includesTrousers: p?.includesTrousers !== false,
+    includesTrousers: Boolean(p?.includesTrousers),
     stock: Object.fromEntries(SIZES.map((s) => [s, String(p?.stock[s] ?? 0)])) as Record<Size, string>,
     features: p?.features.join("\n") ?? "",
     published: p?.published !== false,
@@ -219,7 +222,8 @@ function Editor({ existing }: { existing?: Product }) {
               local_meaning: product.localMeaning ?? null,
               sleeve: product.sleeve,
               colour: product.colour,
-              includes_trousers: false,
+              colour_hex: product.colourHex ?? null,
+              includes_trousers: Boolean(product.includesTrousers),
               badge: product.badge ?? null,
               features: product.features,
               preorder: Boolean(product.preorder?.open),
@@ -288,7 +292,8 @@ function Editor({ existing }: { existing?: Product }) {
       note: d.note.trim() || d.name.trim(),
       description: d.description.trim(),
       sleeve: d.sleeve,
-      colour: d.colour,
+      colour: d.colour.trim() || "White",
+      colourHex: d.colourHex.trim() || undefined,
       colorVariants,
       features: d.features.split("\n").map((f) => f.trim()).filter(Boolean),
       price,
@@ -390,9 +395,100 @@ function Editor({ existing }: { existing?: Product }) {
         <input ref={fileInput} type="file" accept="image/*" multiple onChange={(e) => addFiles(e.target.files)} className="sr-only" aria-label="Choose product photos" />
       </fieldset>
 
-      {/* Alternate Colours Section */}
+      {/* Colours & Variants Section */}
       <fieldset className="space-y-6">
-        <legend className="mb-2 text-xs uppercase tracking-[0.3em] text-gold">Alternate Colours</legend>
+        <legend className="mb-2 text-xs uppercase tracking-[0.3em] text-gold">Colours & Variants</legend>
+
+        {/* Primary / First Colour */}
+        <div className="rounded-md border border-gold/30 bg-navy-deep p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <div className="flex items-center gap-3">
+              <span
+                className="h-7 w-7 rounded-full border border-white/30 shadow-inner"
+                style={{ backgroundColor: d.colourHex || colorHex(d.colour) }}
+              />
+              <div>
+                <span className="font-semibold text-ivory">{d.colour || "Primary colour"}</span>
+                <span className="ml-2 rounded-full bg-gold/20 px-2 py-0.5 text-[0.65rem] font-bold text-gold">
+                  First / Main
+                </span>
+              </div>
+            </div>
+            <p className="text-xs text-mist">Shown first on shop grid · Matches primary photos above</p>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className={label}>Primary colour name</label>
+              <input
+                value={d.colour}
+                onChange={(e) => {
+                  const name = e.target.value;
+                  const matchPreset = PRESET_COLORS.find((p) => p.name.toLowerCase() === name.toLowerCase());
+                  const hex = matchPreset ? matchPreset.hex : d.colourHex;
+                  set("colour", name);
+                  if (matchPreset) set("colourHex", hex);
+                }}
+                placeholder="e.g. White, Emerald Green, Navy"
+                className={input}
+              />
+            </div>
+
+            <div>
+              <label className={label}>Colour palette</label>
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    value={/^#[0-9a-fA-F]{6}$/.test(d.colourHex || "") ? d.colourHex : colorHex(d.colour)}
+                    onChange={(e) => {
+                      const hex = e.target.value;
+                      set("colourHex", hex);
+                    }}
+                    title="Pick custom color"
+                    className="h-10 w-12 shrink-0 cursor-pointer rounded-md border border-white/20 bg-navy-deep p-1"
+                  />
+                  <input
+                    type="text"
+                    value={d.colourHex || colorHex(d.colour)}
+                    onChange={(e) => {
+                      let hex = e.target.value.trim();
+                      if (hex && !hex.startsWith("#")) hex = "#" + hex;
+                      set("colourHex", hex);
+                    }}
+                    onBlur={(e) => {
+                      const val = e.target.value.trim();
+                      const normalised = val.startsWith("#") ? val : "#" + val;
+                      if (!/^#[0-9a-fA-F]{6}$/.test(normalised)) {
+                        set("colourHex", d.colourHex || colorHex(d.colour));
+                      }
+                    }}
+                    placeholder="#rrggbb"
+                    maxLength={7}
+                    spellCheck={false}
+                    className={`${input} w-28 font-mono text-sm`}
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {PRESET_COLORS.map((pc) => (
+                    <button
+                      key={pc.name}
+                      type="button"
+                      title={pc.name}
+                      onClick={() => {
+                        set("colour", pc.name);
+                        set("colourHex", pc.hex);
+                      }}
+                      className="h-6 w-6 rounded-full border border-white/20 transition-transform hover:scale-110"
+                      style={{ backgroundColor: pc.hex }}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <label className="flex items-start gap-3">
           <input
             type="checkbox"
@@ -685,12 +781,6 @@ function Editor({ existing }: { existing?: Product }) {
           <label htmlFor="p-sleeve" className={label}>Sleeve</label>
           <select id="p-sleeve" value={d.sleeve} onChange={(e) => set("sleeve", e.target.value as Sleeve)} className={input}>
             {sleeveOptions.map((s) => <option key={s}>{s}</option>)}
-          </select>
-        </div>
-        <div>
-          <label htmlFor="p-colour" className={label}>Primary colour</label>
-          <select id="p-colour" value={d.colour} onChange={(e) => set("colour", e.target.value as Colour)} className={input}>
-            {colourOptions.map((c) => <option key={c}>{c}</option>)}
           </select>
         </div>
         <div className="sm:col-span-2">

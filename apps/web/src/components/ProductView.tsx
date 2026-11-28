@@ -97,7 +97,7 @@ export function ProductView({ slug }: { slug: string }) {
     .slice(0, 3);
   const recentProducts = recent.filter((s) => s !== slug).flatMap((s) => all.find((p) => p.slug === s) ?? []).slice(0, 4);
 
-  const baseColor = product ? { name: product.colour, hex: colorHex(product.colour), images: product.images } : undefined;
+  const baseColor = product ? { name: product.colour, hex: product.colourHex || colorHex(product.colour), images: product.images } : undefined;
   const variants = (product?.colorVariants ?? []).map((v) => ({
     name: v.colour,
     hex: v.hex || colorHex(v.colour),
