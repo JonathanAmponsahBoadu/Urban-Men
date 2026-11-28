@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useState } from "react";
-import { useProducts } from "@/components/CatalogueProvider";
+import { useAllProducts } from "@/components/CatalogueProvider";
 import { defaultSettings, saveSettings, useSiteSettings, type SiteSettings } from "@/lib/settings";
 import { logActivity, useCurrentUser } from "@/lib/stores";
 import { showToast } from "@/lib/toast";
@@ -13,7 +13,7 @@ const MAX_SLIDES = 6;
 export function SettingsAdmin() {
   const user = useCurrentUser();
   const current = useSiteSettings();
-  const shirts = useProducts();
+  const shirts = useAllProducts();
   const [d, setD] = useState<SiteSettings>(current);
   const set = <K extends keyof SiteSettings>(k: K, v: SiteSettings[K]) => setD((cur) => ({ ...cur, [k]: v }));
 
@@ -67,6 +67,11 @@ export function SettingsAdmin() {
                 >
                   <Image src={p.images[0].src} alt="" fill sizes="120px" className="object-cover" />
                   {on && <span className="absolute left-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-gold text-xs font-bold text-navy">{idx + 1}</span>}
+                  {p.published === false && (
+                    <span className="absolute bottom-1 right-1 rounded bg-navy/90 px-1.5 py-0.5 text-[0.6rem] font-semibold uppercase tracking-wider text-amber-300">
+                      Hidden
+                    </span>
+                  )}
                 </button>
               </li>
             );

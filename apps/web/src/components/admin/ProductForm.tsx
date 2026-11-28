@@ -9,6 +9,7 @@ import { backendOn, storeApi } from "@/lib/api";
 import type { Badge, ColorVariant, Colour, Product, ProductImage, Sleeve } from "@/data/products";
 import { colorHex, PRESET_COLORS, sleeveOptions } from "@/lib/catalogue";
 import { uploadProductImage } from "@/lib/images";
+import { saveSettings, useSiteSettings } from "@/lib/settings";
 import { logActivity, useCurrentUser } from "@/lib/stores";
 import { showToast } from "@/lib/toast";
 import { SIZES, type Size } from "@/lib/types";
@@ -95,6 +96,10 @@ function Editor({ existing }: { existing?: Product }) {
   const all = useAllProducts();
   const baseSlugs = useBaseSlugs();
   const me = useCurrentUser();
+  const { heroSlugs } = useSiteSettings();
+  const [inSlideshow, setInSlideshow] = useState(() =>
+    Boolean(existing?.slug && heroSlugs.includes(existing.slug))
+  );
   const fileInput = useRef<HTMLInputElement>(null);
   const positionInputRef = useRef<HTMLInputElement>(null);
   // For new products, auto-assign the lowest available position
@@ -251,6 +256,14 @@ function Editor({ existing }: { existing?: Product }) {
     saveProduct(product, baseSlugs.has(slug));
     if (displaced) saveProduct(displaced, baseSlugs.has(displaced.slug));
 
+    // Update homepage slideshow selection
+    const nextSlugs = inSlideshow
+      ? [...heroSlugs.filter((s) => s !== slug), slug].slice(0, 6)
+      : heroSlugs.filter((s) => s !== slug);
+    if (JSON.stringify(nextSlugs) !== JSON.stringify(heroSlugs)) {
+      saveSettings({ heroSlugs: nextSlugs });
+    }
+
     setDirty(false);
     logActivity(me?.name ?? "Admin", `${existing ? "edited" : "added"} ${product.name}`);
     showToast(existing ? "Changes saved" : "New style added");
@@ -287,7 +300,7 @@ function Editor({ existing }: { existing?: Product }) {
       position,
       name: d.name.trim(),
       localName: d.localName.trim() || undefined,
-      localMeaning: d.localName.trim() ? d.localMeaning.trim() || undefined : undefined,
+      localMeaning: d.localMeaning.trim() || undefined,
       preorder: d.preorderOpen ? { open: true, readyBy: d.readyBy.trim() || undefined } : undefined,
       note: d.note.trim() || d.name.trim(),
       description: d.description.trim(),
@@ -700,7 +713,7 @@ function Editor({ existing }: { existing?: Product }) {
         </div>
         <div>
           <label htmlFor="p-meaning" className={label}>What it means</label>
-          <input id="p-meaning" value={d.localMeaning} onChange={(e) => set("localMeaning", e.target.value)} className={input} placeholder="royalty" disabled={!d.localName.trim()} />
+          <input id="p-meaning" value={d.localMeaning} onChange={(e) => set("localMeaning", e.target.value)} className={input} placeholder="royalty" />
         </div>
         <div>
           <label htmlFor="p-slug" className={label}>Web address</label>
@@ -816,10 +829,40 @@ function Editor({ existing }: { existing?: Product }) {
         </div>
       </fieldset>
 
-      <label className="flex items-center gap-3">
-        <input type="checkbox" checked={d.published} onChange={(e) => set("published", e.target.checked)} className="h-5 w-5 accent-gold" />
-        <span>Visible on the shop</span>
-      </label>
+      <div className="space-y-4 rounded-md border border-white/10 bg-navy-soft/60 p-4">
+        <label className="flex items-start gap-3">
+          <input
+            type="checkbox"
+            checked={d.published}
+            onChange={(e) => set("published", e.target.checked)}
+            className="mt-1 h-5 w-5 accent-gold"
+          />
+          <span>
+            <span className="font-semibold text-ivory">Visible on the shop</span>
+            <span className="block text-sm text-mist">
+              When checked, this design appears in the shop catalogue for customers to browse.
+            </span>
+          </span>
+        </label>
+
+        <label className="flex items-start gap-3 border-t border-white/10 pt-4">
+          <input
+            type="checkbox"
+            checked={inSlideshow}
+            onChange={(e) => {
+              setDirty(true);
+              setInSlideshow(e.target.checked);
+            }}
+            className="mt-1 h-5 w-5 accent-gold"
+          />
+          <span>
+            <span className="font-semibold text-ivory">Show on homepage slideshow</span>
+            <span className="block text-sm text-mist">
+              Feature this shirt in the rotating carousel on the homepage (works even when hidden from the shop).
+            </span>
+          </span>
+        </label>
+      </div>
 
       {error && (
         <p role="alert" className="rounded-md bg-red-400/10 px-4 py-3 text-sm text-red-800 dark:text-red-200">
@@ -832,7 +875,7 @@ function Editor({ existing }: { existing?: Product }) {
           {saving ? "Saving…" : existing ? "Save changes" : "Add to shop"}
         </button>
         <Link href="/admin/products" className={btnGhost}>Cancel</Link>
-        {!existing && <button type="button" className={btnOutline} onClick={() => { setD(toDraft(undefined, nextAvailablePosition(all))); setDirty(false); }}>Reset</button>}
+        {!existing && <button type="button" className={btnOutline} onClick={() => { setD(toDraft(undefined, nextAvailablePosition(all))); setInSlideshow(false); setDirty(false); }}>Reset</button>}
       </div>
 
       {pendingHref && (
