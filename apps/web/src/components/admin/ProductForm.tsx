@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { saveProduct, useAllProducts, useBaseSlugs } from "@/components/CatalogueProvider";
 import { backendOn, storeApi } from "@/lib/api";
 import type { Badge, ColorVariant, Colour, Product, ProductImage, Sleeve } from "@/data/products";
@@ -96,11 +96,39 @@ function Editor({ existing }: { existing?: Product }) {
 
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
   const [error, setError] = useState("");
   // Field-level errors keyed by field name
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((cur) => ({ ...cur, [k]: v }));
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => {
+    setDirty(true);
+    setD((cur) => ({ ...cur, [k]: v }));
+  };
+
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    const onLinkClick = (e: MouseEvent) => {
+      const anchor = (e.target as HTMLElement | null)?.closest("a[href]") as HTMLAnchorElement | null;
+      if (!anchor) return;
+      const href = anchor.getAttribute("href");
+      if (!href || href.startsWith("#") || anchor.target === "_blank") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPendingHref(href);
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    document.addEventListener("click", onLinkClick, true);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      document.removeEventListener("click", onLinkClick, true);
+    };
+  }, [dirty]);
 
   const addFiles = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -124,6 +152,7 @@ function Editor({ existing }: { existing?: Product }) {
     }
 
     if (added.length > 0) {
+      setDirty(true);
       setD((cur) => ({ ...cur, images: [...cur.images, ...added] }));
     }
     setBusy(false);
@@ -133,7 +162,8 @@ function Editor({ existing }: { existing?: Product }) {
     if (fileInput.current) fileInput.current.value = "";
   };
 
-  const move = (i: number, dir: -1 | 1) =>
+  const move = (i: number, dir: -1 | 1) => {
+    setDirty(true);
     setD((cur) => {
       const imgs = [...cur.images];
       const j = i + dir;
@@ -141,9 +171,9 @@ function Editor({ existing }: { existing?: Product }) {
       [imgs[i], imgs[j]] = [imgs[j], imgs[i]];
       return { ...cur, images: imgs };
     });
+  };
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const saveAndNavigate = async (targetHref = "/admin/products") => {
     setError("");
     setFieldErrors({});
 
@@ -225,10 +255,16 @@ function Editor({ existing }: { existing?: Product }) {
 
     // Always persist to local catalogue edits store so changes are immediately visible on site
     saveProduct(product, baseSlugs.has(slug));
+    setDirty(false);
 
     logActivity(me?.name ?? "Admin", `${existing ? "edited" : "added"} ${product.name}`);
     showToast(existing ? "Changes saved" : "New style added");
-    router.push("/admin/products");
+    router.push(targetHref);
+  };
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void saveAndNavigate("/admin/products");
   };
 
   // Upload progress display values
@@ -628,8 +664,52 @@ function Editor({ existing }: { existing?: Product }) {
           {saving ? "Saving…" : existing ? "Save changes" : "Add to shop"}
         </button>
         <Link href="/admin/products" className={btnGhost}>Cancel</Link>
-        {!existing && <button type="button" className={btnOutline} onClick={() => setD(toDraft())}>Reset</button>}
+        {!existing && <button type="button" className={btnOutline} onClick={() => { setD(toDraft()); setDirty(false); }}>Reset</button>}
       </div>
+
+      {pendingHref && (
+        <div role="dialog" aria-modal="true" aria-label="Unsaved changes" className="fixed inset-0 z-90 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-md rounded-md border border-white/15 bg-navy-deep p-6 shadow-2xl">
+            <h3 className="font-display text-2xl">Save unsaved changes?</h3>
+            <p className="mt-2 text-sm text-mist">
+              You have unsaved changes on this shirt. Would you like to save them before leaving?
+            </p>
+            <div className="mt-6 flex flex-wrap justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setPendingHref(null)}
+                className={btnGhost}
+              >
+                Stay
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const dest = pendingHref;
+                  setDirty(false);
+                  setPendingHref(null);
+                  router.push(dest);
+                }}
+                className={btnOutline}
+              >
+                Discard
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  const dest = pendingHref;
+                  setPendingHref(null);
+                  void saveAndNavigate(dest);
+                }}
+                className={btnPrimary}
+              >
+                {saving ? "Saving…" : "Save & leave"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </form>
   );
 }

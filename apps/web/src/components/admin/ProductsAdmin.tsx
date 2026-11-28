@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { deleteProduct, patchProduct, restoreBaseProduct, useAllProducts, useBaseSlugs } from "@/components/CatalogueProvider";
 import { downloadCsv, parseCsv } from "@/lib/csv";
@@ -15,6 +16,7 @@ import { btnGhost, btnOutline, btnPrimary, card, input } from "@/lib/ui";
 const cell = "w-14 rounded-md border border-white/15 bg-navy-deep px-2 py-1.5 text-center text-sm focus:border-gold focus:outline-none";
 
 export function ProductsAdmin() {
+  const router = useRouter();
   const me = useCurrentUser();
   const who = me?.name ?? "Admin";
   const products = useAllProducts();
@@ -131,10 +133,14 @@ export function ProductsAdmin() {
           const isBase = baseSlugs.has(p.slug);
           const live = p.published !== false;
           return (
-            <li key={p.slug} className={`${card} p-4 sm:p-5 ${picked.includes(p.slug) ? "border-gold/60" : ""}`}>
+            <li
+              key={p.slug}
+              onClick={() => router.push(`/admin/products/${p.slug}`)}
+              className={`${card} cursor-pointer p-4 transition-colors hover:border-gold/40 sm:p-5 ${picked.includes(p.slug) ? "border-gold/60" : ""}`}
+            >
               <div className="flex flex-col gap-4 lg:flex-row lg:items-center">
                 <div className="flex flex-1 items-center gap-4">
-                  <input type="checkbox" checked={picked.includes(p.slug)} onChange={() => toggle(p.slug)} aria-label={`Select ${p.name}`} className="h-5 w-5 shrink-0 accent-gold" />
+                  <input type="checkbox" checked={picked.includes(p.slug)} onClick={(e) => e.stopPropagation()} onChange={() => toggle(p.slug)} aria-label={`Select ${p.name}`} className="h-5 w-5 shrink-0 accent-gold" />
                   <div className="relative aspect-4/5 w-16 shrink-0 overflow-hidden rounded-sm bg-navy-deep">
                     <Image src={p.images[0]?.src ?? "/images/products/green-kente-shirt.jpg"} alt="" fill sizes="64px" className="object-cover" />
                   </div>
@@ -150,7 +156,7 @@ export function ProductsAdmin() {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-end gap-4">
+                <div className="flex flex-wrap items-end gap-4" onClick={(e) => e.stopPropagation()}>
                   <label className="text-xs uppercase tracking-[0.2em] text-mist">
                     Price (GH₵)
                     <input
@@ -190,7 +196,7 @@ export function ProductsAdmin() {
                   </fieldset>
                 </div>
 
-                <div className="flex items-center gap-3 lg:flex-col lg:items-stretch">
+                <div className="flex items-center gap-3 lg:flex-col lg:items-stretch" onClick={(e) => e.stopPropagation()}>
                   <button
                     type="button"
                     onClick={() => { patchProduct(p.slug, { published: !live }, isBase); logActivity(who, `${live ? "hid" : "showed"} ${p.name}`); }}
