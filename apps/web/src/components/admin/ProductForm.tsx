@@ -218,6 +218,7 @@ function Editor({ existing }: { existing?: Product }) {
         if (existing?.id) {
           const body = {
             title: product.name,
+            handle: product.slug,
             description: product.description,
             thumbnail: product.images[0]?.src,
             images: product.images.map((i) => ({ url: i.src })),
@@ -253,13 +254,16 @@ function Editor({ existing }: { existing?: Product }) {
       setSaving(false);
     }
 
-    saveProduct(product, baseSlugs.has(slug));
+    saveProduct(product, baseSlugs.has(existing ? existing.slug : slug), existing?.slug);
     if (displaced) saveProduct(displaced, baseSlugs.has(displaced.slug));
 
-    // Update homepage slideshow selection
+    // Update homepage slideshow selection (and propagate slug rename)
+    const baseHeroSlugs = existing?.slug
+      ? heroSlugs.map((s) => (s === existing.slug ? slug : s))
+      : heroSlugs;
     const nextSlugs = inSlideshow
-      ? [...heroSlugs.filter((s) => s !== slug), slug].slice(0, 6)
-      : heroSlugs.filter((s) => s !== slug);
+      ? [...baseHeroSlugs.filter((s) => s !== slug), slug].slice(0, 6)
+      : baseHeroSlugs.filter((s) => s !== slug);
     if (JSON.stringify(nextSlugs) !== JSON.stringify(heroSlugs)) {
       saveSettings({ heroSlugs: nextSlugs });
     }
@@ -274,10 +278,13 @@ function Editor({ existing }: { existing?: Product }) {
     setError("");
     setFieldErrors({});
 
-    const slug = existing ? existing.slug : slugify(d.slug || d.name);
+    const slug = slugify(d.slug || d.name);
     if (!d.name.trim()) return setError("Give the style a name.");
     if (!slug) return setError("The web address (slug) cannot be empty.");
-    if (!existing && all.some((p) => p.slug === slug)) return setError("Another product already uses that web address. Change the slug.");
+    if (all.some((p) => p.slug === slug && p.slug !== existing?.slug)) {
+      setFieldErrors({ slug: "Another product already uses that web address." });
+      return setError("Another product already uses that web address. Change the slug.");
+    }
     if (d.images.length === 0) return setError("Add at least one photo.");
 
     const price = d.price.trim() === "" ? undefined : Math.max(0, Math.round(Number(d.price) * 100) / 100);
@@ -345,7 +352,7 @@ function Editor({ existing }: { existing?: Product }) {
     <form onSubmit={submit} className="space-y-10">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h2 className="font-display text-3xl">{existing ? `Edit: ${existing.name}` : "Add a new style"}</h2>
-        {existing && <Link href={`/shop/${existing.slug}`} className="text-sm text-gold underline-offset-4 hover:underline">View on shop ↗</Link>}
+        {existing && <Link href={`/shop/${d.slug || existing.slug}`} className="text-sm text-gold underline-offset-4 hover:underline">View on shop ↗</Link>}
       </div>
 
       <fieldset className="space-y-6">
@@ -720,9 +727,9 @@ function Editor({ existing }: { existing?: Product }) {
           <input
             id="p-slug"
             value={d.slug}
-            disabled={Boolean(existing)}
             onChange={(e) => { setSlugTouched(true); set("slug", slugify(e.target.value)); }}
-            className={`${input} disabled:opacity-60 ${fieldErrors.slug ? "border-red-400" : ""}`}
+            className={`${input} ${fieldErrors.slug ? "border-red-400" : ""}`}
+            placeholder="e.g. royal-kente-shirt"
           />
           <p className="mt-1 text-xs text-mist">/shop/{d.slug || "…"}</p>
           {fieldErrors.slug && <p className="mt-1 text-xs text-red-400">{fieldErrors.slug}</p>}

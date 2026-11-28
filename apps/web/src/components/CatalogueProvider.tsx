@@ -49,17 +49,19 @@ export function useBaseSlugs(): Set<string> {
 }
 
 /* ---------- admin actions ---------- */
-export function saveProduct(product: Product, isBase: boolean): boolean {
-  return catalogueEditsStore.update((edits) =>
-    isBase
-      ? { ...edits, patches: { ...edits.patches, [product.slug]: product } }
-      : {
-          ...edits,
-          added: edits.added.some((p) => p.slug === product.slug)
-            ? edits.added.map((p) => (p.slug === product.slug ? product : p))
-            : [...edits.added, product],
-        },
-  );
+export function saveProduct(product: Product, isBase: boolean, previousSlug?: string): boolean {
+  return catalogueEditsStore.update((edits) => {
+    const oldSlug = previousSlug ?? product.slug;
+    if (isBase) {
+      const patches = { ...edits.patches };
+      if (previousSlug && previousSlug !== product.slug) {
+        delete patches[product.slug];
+      }
+      return { ...edits, patches: { ...patches, [oldSlug]: product } };
+    }
+    const added = edits.added.filter((p) => p.slug !== oldSlug && p.slug !== product.slug);
+    return { ...edits, added: [...added, product] };
+  });
 }
 
 export function patchProduct(slug: string, patch: Partial<Product>, isBase: boolean): boolean {
