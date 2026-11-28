@@ -53,12 +53,20 @@ const FIELD_LABELS: Record<string, string> = {
   thumbnail: "Main photo",
 };
 
-function toDraft(p?: Product): Draft {
+/** Returns the smallest positive integer not already used as a position. */
+function nextAvailablePosition(all: Product[]): number {
+  const taken = new Set(all.map((p) => p.position).filter((n): n is number => n !== undefined));
+  let pos = 1;
+  while (taken.has(pos)) pos++;
+  return pos;
+}
+
+function toDraft(p?: Product, autoPosition?: number): Draft {
   return {
     name: p?.name ?? "",
     localName: p?.localName ?? "",
     localMeaning: p?.localMeaning ?? "",
-    position: p?.position !== undefined ? String(p.position) : "",
+    position: p?.position !== undefined ? String(p.position) : autoPosition !== undefined ? String(autoPosition) : "",
     preorderOpen: p?.preorder?.open ?? false,
     readyBy: p?.preorder?.readyBy ?? "",
     slug: p?.slug ?? "",
@@ -85,7 +93,11 @@ function Editor({ existing }: { existing?: Product }) {
   const baseSlugs = useBaseSlugs();
   const me = useCurrentUser();
   const fileInput = useRef<HTMLInputElement>(null);
-  const [d, setD] = useState<Draft>(() => toDraft(existing));
+  const positionInputRef = useRef<HTMLInputElement>(null);
+  // For new products, auto-assign the lowest available position
+  const [d, setD] = useState<Draft>(() =>
+    toDraft(existing, existing ? undefined : nextAvailablePosition(all))
+  );
   const [slugTouched, setSlugTouched] = useState(Boolean(existing));
 
   // Upload progress: how many files done out of total
@@ -101,6 +113,14 @@ function Editor({ existing }: { existing?: Product }) {
   const [error, setError] = useState("");
   // Field-level errors keyed by field name
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  // Position conflict: set when the chosen position is already taken
+  const [positionConflict, setPositionConflict] = useState<{
+    position: number;
+    conflictProduct: Product;
+    pendingProduct: Product;
+    pendingSlug: string;
+    targetHref: string;
+  } | null>(null);
 
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => {
     setDirty(true);
@@ -174,6 +194,65 @@ function Editor({ existing }: { existing?: Product }) {
     });
   };
 
+  /**
+   * Final commit: persists `product` (and optionally `displaced` if switching positions).
+   * Does NOT perform any validation — call only after validation passes.
+   */
+  const commitSave = async (
+    product: Product,
+    slug: string,
+    targetHref: string,
+    displaced?: Product,
+  ) => {
+    if (backendOn) {
+      setSaving(true);
+      try {
+        if (existing?.id) {
+          const body = {
+            title: product.name,
+            description: product.description,
+            thumbnail: product.images[0]?.src,
+            images: product.images.map((i) => ({ url: i.src })),
+            metadata: {
+              note: product.note,
+              local_name: product.localName ?? null,
+              local_meaning: product.localMeaning ?? null,
+              sleeve: product.sleeve,
+              colour: product.colour,
+              includes_trousers: false,
+              badge: product.badge ?? null,
+              features: product.features,
+              preorder: Boolean(product.preorder?.open),
+              ready_by: product.preorder?.readyBy ?? null,
+              color_variants: product.colorVariants ?? null,
+              position: product.position ?? null,
+            },
+          };
+          await storeApi(`/admin/products/${existing.id}`, { method: "POST", body, auth: true });
+        }
+        // If we're displacing another product's position, update it too
+        if (displaced?.id) {
+          await storeApi(`/admin/products/${displaced.id}`, {
+            method: "POST",
+            body: { metadata: { position: displaced.position ?? null } },
+            auth: true,
+          });
+        }
+      } catch (err) {
+        console.warn("Backend save notice:", err);
+      }
+      setSaving(false);
+    }
+
+    saveProduct(product, baseSlugs.has(slug));
+    if (displaced) saveProduct(displaced, baseSlugs.has(displaced.slug));
+
+    setDirty(false);
+    logActivity(me?.name ?? "Admin", `${existing ? "edited" : "added"} ${product.name}`);
+    showToast(existing ? "Changes saved" : "New style added");
+    router.push(targetHref);
+  };
+
   const saveAndNavigate = async (targetHref = "/admin/products") => {
     setError("");
     setFieldErrors({});
@@ -193,13 +272,6 @@ function Editor({ existing }: { existing?: Product }) {
       return setError("The old price should be higher than the current price, or leave it empty.");
 
     const position = d.position.trim() ? Math.max(1, Math.floor(Number(d.position))) : undefined;
-    if (position !== undefined) {
-      const conflict = all.find((p) => p.slug !== slug && p.position === position);
-      if (conflict) {
-        setFieldErrors({ position: `Already used by "${conflict.name}".` });
-        return setError(`Position #${position} is already taken by "${conflict.name}". Choose a different position.`);
-      }
-    }
 
     const colorVariants = d.hasColorVariants && d.colorVariants.length > 0
       ? d.colorVariants.filter((v) => v.colour.trim() && v.images.length > 0)
@@ -228,46 +300,16 @@ function Editor({ existing }: { existing?: Product }) {
       images: d.images.map((img) => ({ ...img, alt: img.alt || d.name.trim() })),
     };
 
-    if (backendOn) {
-      setSaving(true);
-      try {
-        if (existing?.id) {
-          // Update existing product on Medusa
-          const body = {
-            title: product.name,
-            description: product.description,
-            thumbnail: product.images[0]?.src,
-            images: product.images.map((i) => ({ url: i.src })),
-            metadata: {
-              note: product.note,
-              local_name: product.localName ?? null,
-              local_meaning: product.localMeaning ?? null,
-              sleeve: product.sleeve,
-              colour: product.colour,
-              includes_trousers: false,
-              badge: product.badge ?? null,
-              features: product.features,
-              preorder: Boolean(product.preorder?.open),
-              ready_by: product.preorder?.readyBy ?? null,
-              color_variants: product.colorVariants ?? null,
-              position: product.position ?? null,
-            },
-          };
-          await storeApi(`/admin/products/${existing.id}`, { method: "POST", body, auth: true });
-        }
-      } catch (err) {
-        console.warn("Backend save notice:", err);
+    // Check for position conflict — show modal instead of inline error
+    if (position !== undefined) {
+      const conflictProduct = all.find((p) => p.slug !== slug && p.position === position);
+      if (conflictProduct) {
+        setPositionConflict({ position, conflictProduct, pendingProduct: product, pendingSlug: slug, targetHref });
+        return;
       }
-      setSaving(false);
     }
 
-    // Always persist to local catalogue edits store so changes are immediately visible on site
-    saveProduct(product, baseSlugs.has(slug));
-    setDirty(false);
-
-    logActivity(me?.name ?? "Admin", `${existing ? "edited" : "added"} ${product.name}`);
-    showToast(existing ? "Changes saved" : "New style added");
-    router.push(targetHref);
+    await commitSave(product, slug, targetHref);
   };
 
   const submit = (e: React.FormEvent) => {
@@ -413,17 +455,42 @@ function Editor({ existing }: { existing?: Product }) {
 
                   <div>
                     <label className={label}>Colour palette</label>
-                    <div className="flex items-center gap-3">
-                      <input
-                        type="color"
-                        value={v.hex || colorHex(v.colour)}
-                        onChange={(e) => {
-                          const hex = e.target.value;
-                          set("colorVariants", d.colorVariants.map((x, idx) => idx === vIdx ? { ...x, hex } : x));
-                        }}
-                        title="Pick custom color"
-                        className="h-10 w-12 cursor-pointer rounded-md border border-white/20 bg-navy-deep p-1"
-                      />
+                    <div className="space-y-2">
+                      {/* Color picker + pasteable hex text input */}
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={/^#[0-9a-fA-F]{6}$/.test(v.hex || "") ? v.hex : colorHex(v.colour)}
+                          onChange={(e) => {
+                            const hex = e.target.value;
+                            set("colorVariants", d.colorVariants.map((x, idx) => idx === vIdx ? { ...x, hex } : x));
+                          }}
+                          title="Pick custom color"
+                          className="h-10 w-12 shrink-0 cursor-pointer rounded-md border border-white/20 bg-navy-deep p-1"
+                        />
+                        <input
+                          type="text"
+                          value={v.hex || colorHex(v.colour)}
+                          onChange={(e) => {
+                            let hex = e.target.value.trim();
+                            if (hex && !hex.startsWith("#")) hex = "#" + hex;
+                            set("colorVariants", d.colorVariants.map((x, idx) => idx === vIdx ? { ...x, hex } : x));
+                          }}
+                          onBlur={(e) => {
+                            // On blur, revert to stored value if what was typed is not a valid 6-digit hex
+                            const val = e.target.value.trim();
+                            const normalised = val.startsWith("#") ? val : "#" + val;
+                            if (!/^#[0-9a-fA-F]{6}$/.test(normalised)) {
+                              set("colorVariants", d.colorVariants.map((x, idx) => idx === vIdx ? { ...x, hex: x.hex || colorHex(x.colour) } : x));
+                            }
+                          }}
+                          placeholder="#rrggbb"
+                          maxLength={7}
+                          spellCheck={false}
+                          className={`${input} w-28 font-mono text-sm`}
+                        />
+                      </div>
+                      {/* Preset colour swatches */}
                       <div className="flex flex-wrap gap-1.5">
                         {PRESET_COLORS.map((pc) => (
                           <button
@@ -471,6 +538,7 @@ function Editor({ existing }: { existing?: Product }) {
                           onChange={async (e) => {
                             const files = e.target.files;
                             if (!files?.length) return;
+                            setDirty(true); // mark dirty immediately so navigation prompt fires even mid-upload
                             setBusy(true);
                             setTotalFiles(files.length);
                             setUploadedCount(0);
@@ -554,6 +622,7 @@ function Editor({ existing }: { existing?: Product }) {
           <label htmlFor="p-pos" className={label}>Shop display position (optional)</label>
           <input
             id="p-pos"
+            ref={positionInputRef}
             type="number"
             min={1}
             value={d.position}
@@ -673,7 +742,7 @@ function Editor({ existing }: { existing?: Product }) {
           {saving ? "Saving…" : existing ? "Save changes" : "Add to shop"}
         </button>
         <Link href="/admin/products" className={btnGhost}>Cancel</Link>
-        {!existing && <button type="button" className={btnOutline} onClick={() => { setD(toDraft()); setDirty(false); }}>Reset</button>}
+        {!existing && <button type="button" className={btnOutline} onClick={() => { setD(toDraft(undefined, nextAvailablePosition(all))); setDirty(false); }}>Reset</button>}
       </div>
 
       {pendingHref && (
@@ -715,6 +784,79 @@ function Editor({ existing }: { existing?: Product }) {
                 className={btnPrimary}
               >
                 {saving ? "Saving…" : "Save & leave"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Position conflict modal */}
+      {positionConflict && (
+        <div role="dialog" aria-modal="true" aria-label="Position conflict" className="fixed inset-0 z-90 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-md border border-gold/30 bg-navy-deep p-6 shadow-2xl">
+            <p className="text-xs uppercase tracking-[0.25em] text-gold">Position conflict</p>
+            <h3 className="mt-1 font-display text-2xl">Spot #{positionConflict.position} is taken</h3>
+            <p className="mt-2 text-sm text-mist">
+              <span className="font-semibold text-ivory">{positionConflict.conflictProduct.name}</span> is already at position{" "}
+              <span className="font-semibold text-ivory">#{positionConflict.position}</span>. What would you like to do?
+            </p>
+
+            {/* Options */}
+            <div className="mt-5 space-y-3">
+              {/* Switch positions */}
+              <button
+                type="button"
+                disabled={saving}
+                onClick={async () => {
+                  const { pendingProduct, pendingSlug, conflictProduct, targetHref } = positionConflict;
+                  setPositionConflict(null);
+                  // Give the displaced product the next available spot (excluding the spot we're moving into)
+                  const taken = new Set(
+                    all
+                      .filter((p) => p.slug !== pendingSlug && p.slug !== conflictProduct.slug)
+                      .map((p) => p.position)
+                      .filter((n): n is number => n !== undefined)
+                  );
+                  let bump = 1;
+                  while (taken.has(bump)) bump++;
+                  const displaced = { ...conflictProduct, position: bump };
+                  await commitSave(pendingProduct, pendingSlug, targetHref, displaced);
+                }}
+                className="flex w-full items-start gap-3 rounded-md border border-gold/40 bg-gold/10 px-4 py-3 text-left hover:bg-gold/20 transition-colors"
+              >
+                <span className="mt-0.5 text-lg leading-none text-gold">⇄</span>
+                <span>
+                  <span className="block font-semibold text-ivory">Switch positions</span>
+                  <span className="text-xs text-mist">
+                    Move <span className="text-ivory">{positionConflict.conflictProduct.name}</span> to the next free spot and take #{positionConflict.position}.
+                  </span>
+                </span>
+              </button>
+
+              {/* Change position manually */}
+              <button
+                type="button"
+                onClick={() => {
+                  setPositionConflict(null);
+                  // Focus the position field so the admin can type a new one
+                  setTimeout(() => positionInputRef.current?.focus(), 50);
+                }}
+                className="flex w-full items-start gap-3 rounded-md border border-white/15 bg-white/5 px-4 py-3 text-left hover:bg-white/10 transition-colors"
+              >
+                <span className="mt-0.5 text-lg leading-none text-gold">✎</span>
+                <span>
+                  <span className="block font-semibold text-ivory">Change the position</span>
+                  <span className="text-xs text-mist">Go back and pick a different number.</span>
+                </span>
+              </button>
+
+              {/* Cancel */}
+              <button
+                type="button"
+                onClick={() => setPositionConflict(null)}
+                className={`${btnGhost} w-full justify-center`}
+              >
+                Cancel
               </button>
             </div>
           </div>
