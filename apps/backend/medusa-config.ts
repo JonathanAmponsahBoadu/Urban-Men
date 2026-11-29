@@ -22,6 +22,7 @@ module.exports = defineConfig({
   },
   modules: [
     // Our own modules
+    { resolve: './src/modules/storefront-data' },
     { resolve: './src/modules/style-request' },
     { resolve: './src/modules/review' },
     { resolve: './src/modules/push-token' },

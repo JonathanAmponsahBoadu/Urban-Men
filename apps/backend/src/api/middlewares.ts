@@ -53,11 +53,34 @@ export const SetRoleBody = z.object({ role: z.enum(ASSIGNABLE_ROLES) });
 
 export const UpdateReviewBody = z.object({ status: z.enum(REVIEW_STATUSES) });
 
+export const SiteSettingsBody = z.object({
+  announcementEnabled: z.boolean(),
+  announcementText: z.string().max(140),
+  announcementLink: z.string().max(500),
+  facebookUrl: z.string().max(500),
+  email: z.string().max(254),
+  address: z.string().max(500),
+  hours: z.string().max(300),
+  returnWindowDays: z.number().int().min(0).max(365),
+  heroSlugs: z.array(z.string().min(1).max(120)).max(6),
+  policiesDraft: z.boolean(),
+  preorderDepositPercent: z.number().int().min(0).max(100),
+  lowStockThreshold: z.number().int().min(0).max(1000),
+});
+
+export const VouchersBody = z.array(z.object({
+  id: z.string().min(1).max(100),
+  code: z.string().regex(/^[A-Z0-9-]{3,20}$/),
+  percentOff: z.number().int().min(1).max(90),
+  note: z.string().max(300).optional(),
+  active: z.boolean(),
+})).max(500);
+
 const customerAuth = authenticate("customer", ["session", "bearer"]);
 const optionalCustomerAuth = authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true });
 
-// Staff sign-in is decided by Medusa; everything else under /admin is checked against the staff member's role.
-const staffAuth = authenticate("user", ["session", "bearer"], { allowUnauthenticated: true });
+// All admin APIs require a real Medusa staff session before role checks run.
+const staffAuth = authenticate("user", ["session", "bearer"]);
 
 export default defineMiddlewares({
   routes: [
@@ -70,6 +93,8 @@ export default defineMiddlewares({
     { matcher: "/store/customers/me/notification-preferences", middlewares: [customerAuth] },
     { method: ["POST"], matcher: "/store/customers/me/notification-preferences", middlewares: [validateAndTransformBody(NotificationPrefsBody)] },
     { method: ["POST"], matcher: "/admin/notification-preferences", middlewares: [validateAndTransformBody(AlertPrefsBody)] },
+    { method: ["POST"], matcher: "/admin/storefront-data/settings", middlewares: [validateAndTransformBody(SiteSettingsBody)] },
+    { method: ["POST"], matcher: "/admin/storefront-data/vouchers", middlewares: [validateAndTransformBody(VouchersBody)] },
     { method: ["POST"], matcher: "/admin/announcements", middlewares: [validateAndTransformBody(AnnouncementBody)] },
     // style requests: anyone can send one (signed-in customers get it attached to their account)
     { method: ["POST"], matcher: "/store/style-requests", middlewares: [optionalCustomerAuth, validateAndTransformBody(CreateStyleRequestBody)] },

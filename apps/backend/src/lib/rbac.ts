@@ -65,6 +65,13 @@ export function areaForPath(path: string): Area | "any" {
   if (["orders", "draft-orders", "order-edits", "returns", "exchanges", "claims", "fulfillments", "fulfillment-sets", "shipping-options", "shipping-profiles", "shipping-option-types", "payments", "payment-collections", "refund-reasons", "return-reasons", "order-changes"].includes(head)) return "orders";
   if (["customers", "customer-groups"].includes(head)) return "customers";
   if (["promotions", "campaigns"].includes(head)) return "vouchers";
+  if (head === "storefront-data") {
+    if (second === "vouchers") return "vouchers";
+    if (["subscribers", "contact", "returns", "adminfeed"].includes(second ?? "")) return "inbox";
+    if (["notify", "stocklog"].includes(second ?? "")) return "inventory";
+    if (second === "activity") return "any";
+    return "settings";
+  }
   if (head === "style-requests") return "requests";
   if (head === "reviews") return "reviews";
   if (["notifications", "push-tokens"].includes(head)) return "inbox";
