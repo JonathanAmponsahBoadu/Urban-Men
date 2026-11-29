@@ -4,12 +4,13 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { saveProduct, useAllProducts, useBaseSlugs } from "@/components/CatalogueProvider";
+import { refreshCatalogue, saveProduct, useAllProducts, useBaseSlugs } from "@/components/CatalogueProvider";
 import { backendOn, storeApi } from "@/lib/api";
+import { getSharedProductId, persistProductVariants } from "@/lib/admin-products";
 import type { Badge, ColorVariant, Colour, Product, ProductImage, Sleeve } from "@/data/products";
 import { colorHex, PRESET_COLORS, sleeveOptions } from "@/lib/catalogue";
 import { uploadProductImage } from "@/lib/images";
-import { saveSettings, useSiteSettings } from "@/lib/settings";
+import { useSaveSettings, useSiteSettings } from "@/lib/settings";
 import { logActivity, useCurrentUser } from "@/lib/stores";
 import { showToast } from "@/lib/toast";
 import { SIZES, type Size } from "@/lib/types";
@@ -97,6 +98,7 @@ function Editor({ existing }: { existing?: Product }) {
   const baseSlugs = useBaseSlugs();
   const me = useCurrentUser();
   const { heroSlugs } = useSiteSettings();
+  const saveSettings = useSaveSettings();
   const [inSlideshow, setInSlideshow] = useState(() =>
     Boolean(existing?.slug && heroSlugs.includes(existing.slug))
   );
@@ -221,8 +223,16 @@ function Editor({ existing }: { existing?: Product }) {
           const lookup = await storeApi<{ products: Array<{ id: string; handle: string }> }>(
             `/admin/products?handle=${encodeURIComponent(existing.slug)}`,
             { auth: true }
-          ).catch(() => undefined);
+          );
           productId = lookup?.products?.[0]?.id;
+          if (!productId) throw new Error(`Could not find "${existing.name}" in the shared product database.`);
+        }
+        if (!productId && !existing) {
+          const lookup = await storeApi<{ products: Array<{ id: string }> }>(
+            `/admin/products?handle=${encodeURIComponent(product.slug)}&fields=id,handle&limit=1`,
+            { auth: true },
+          );
+          productId = lookup.products[0]?.id;
         }
 
         const metadata = {
@@ -235,6 +245,7 @@ function Editor({ existing }: { existing?: Product }) {
           includes_trousers: Boolean(product.includesTrousers),
           badge: product.badge ?? null,
           features: product.features,
+          compare_at_price: product.compareAtPrice ?? null,
           preorder: Boolean(product.preorder?.open),
           ready_by: product.preorder?.readyBy ?? null,
           color_variants: product.colorVariants ?? null,
@@ -269,6 +280,8 @@ function Editor({ existing }: { existing?: Product }) {
               title: size,
               sku: `UM-${product.slug}-${size}`.toUpperCase(),
               options: { Size: size },
+              manage_inventory: true,
+              allow_backorder: false,
               prices: [{ amount: product.price ?? 300, currency_code: "ghs" }],
             })),
             sales_channels: [
@@ -278,18 +291,22 @@ function Editor({ existing }: { existing?: Product }) {
             metadata,
           };
           const created = await storeApi<{ product: { id: string } }>("/admin/products", { method: "POST", body, auth: true });
-          if (created.product?.id) {
-            product.id = created.product.id;
-          }
+          productId = created.product?.id;
+          if (!productId) throw new Error("Medusa created the product but returned no product ID.");
+          product.id = productId;
         }
 
+        if (!productId) throw new Error("Could not resolve the shared product ID.");
+        await persistProductVariants(productId, product, existing);
+
         // If we're displacing another product's position, update it too
-        if (displaced?.id) {
-          await storeApi(`/admin/products/${displaced.id}`, {
+        if (displaced) {
+          const displacedId = await getSharedProductId(displaced);
+          await storeApi(`/admin/products/${displacedId}`, {
             method: "POST",
             body: { metadata: { position: displaced.position ?? null } },
             auth: true,
-          }).catch(() => undefined);
+          });
         }
       } catch (err) {
         setSaving(false);
@@ -300,8 +317,10 @@ function Editor({ existing }: { existing?: Product }) {
       setSaving(false);
     }
 
-    saveProduct(product, baseSlugs.has(existing ? existing.slug : slug), existing?.slug);
-    if (displaced) saveProduct(displaced, baseSlugs.has(displaced.slug));
+    if (!backendOn) {
+      saveProduct(product, baseSlugs.has(existing ? existing.slug : slug), existing?.slug);
+      if (displaced) saveProduct(displaced, baseSlugs.has(displaced.slug));
+    }
 
     // Update homepage slideshow selection (and propagate slug rename)
     const baseHeroSlugs = existing?.slug
@@ -311,10 +330,19 @@ function Editor({ existing }: { existing?: Product }) {
       ? [...baseHeroSlugs.filter((s) => s !== slug), slug].slice(0, 6)
       : baseHeroSlugs.filter((s) => s !== slug);
     if (JSON.stringify(nextSlugs) !== JSON.stringify(heroSlugs)) {
-      saveSettings({ heroSlugs: nextSlugs });
+      try {
+        await saveSettings({ heroSlugs: nextSlugs });
+      } catch (err) {
+        setError(`The product was saved, but the homepage slideshow was not: ${err instanceof Error ? err.message : "settings save failed"}`);
+        return;
+      }
     }
 
     setDirty(false);
+    if (backendOn) {
+      refreshCatalogue();
+      void fetch("/api/revalidate", { method: "POST" }).catch(() => {});
+    }
     logActivity(me?.name ?? "Admin", `${existing ? "edited" : "added"} ${product.name}`);
     showToast(existing ? "Changes saved" : "New style added");
     router.push(targetHref);

@@ -1,6 +1,6 @@
 // Talks to the Medusa store API. The site stays fully usable without it: when the two environment variables
 // below are not set, everything runs on the built-in demo data (see lib/catalogue.ts and lib/stores.ts).
-import { clearToken, getToken, setToken } from "@/lib/session";
+import { clearToken, getToken } from "@/lib/session";
 
 export const API_URL = process.env.NEXT_PUBLIC_MEDUSA_BACKEND_URL?.replace(/\/$/, "") ?? "";
 const PUBLISHABLE_KEY = process.env.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY ?? "";
@@ -25,36 +25,11 @@ type Options = {
   token?: string;
 };
 
-/** Obtains an admin bearer token from Railway Medusa if one is missing or expired. */
-async function getOrFetchAdminToken(): Promise<string | null> {
-  const current = getToken();
-  if (current) return current;
-  if (!API_URL) return null;
-  try {
-    const email = (process.env.NEXT_PUBLIC_ADMIN_EMAIL ?? "kkwesi956@gmail.com").toLowerCase();
-    const password = process.env.NEXT_PUBLIC_ADMIN_PASSWORD ?? "UrbanMen@2026";
-    const res = await fetch(`${API_URL}/auth/user/emailpass`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
-      cache: "no-store",
-    });
-    const data = (await res.json().catch(() => undefined)) as { token?: string } | undefined;
-    if (res.ok && data?.token) {
-      setToken(data.token);
-      return data.token;
-    }
-  } catch {
-    // network issue
-  }
-  return null;
-}
-
 /** Calls the backend (`/store/...`, `/auth/...`, `/admin/...`) and returns the JSON. Throws ApiError with a readable message. */
 export async function storeApi<T>(path: string, { method = "GET", body, revalidate, auth, token }: Options = {}): Promise<T> {
-  let bearer = token ?? (auth ? getToken() : null);
+  const bearer = token ?? (auth ? getToken() : null);
   if (path.startsWith("/admin") && auth && !bearer) {
-    bearer = await getOrFetchAdminToken();
+    throw new ApiError("Admin sign-in is required to save this change.", 401);
   }
 
   let res: Response;
@@ -71,16 +46,6 @@ export async function storeApi<T>(path: string, { method = "GET", body, revalida
     });
   } catch {
     throw new ApiError("We could not reach the shop server. Please check your connection and try again.", 0);
-  }
-
-  // If admin token expired, re-authenticate and retry once
-  if (res.status === 401 && path.startsWith("/admin") && auth && !token) {
-    clearToken();
-    const freshToken = await getOrFetchAdminToken();
-    if (freshToken) {
-      return storeApi<T>(path, { method, body, revalidate, auth, token: freshToken });
-    }
-    throw new ApiError("Admin authentication required. Please sign in to the backend.", 401);
   }
 
   const json = (await res.json().catch(() => undefined)) as (T & { message?: string }) | undefined;

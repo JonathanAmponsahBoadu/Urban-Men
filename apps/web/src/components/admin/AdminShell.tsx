@@ -4,7 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { RequireAuth } from "@/components/RequireAuth";
-import { useCurrentUser } from "@/lib/stores";
+import { backendOn } from "@/lib/api";
+import { hydrateAdminStores, useCurrentUser } from "@/lib/stores";
 import { kindPermission, notificationsStore } from "@/lib/notifications";
 import { useStore } from "@/lib/storage";
 import { adminNav, can, permissionForPath } from "@/lib/permissions";
@@ -24,6 +25,13 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       if (first) router.replace(first.href);
     }
   }, [user, myRole, path, router]);
+
+  useEffect(() => {
+    if (!backendOn || user?.role !== "admin") return;
+    void hydrateAdminStores();
+    const interval = window.setInterval(() => void hydrateAdminStores(), 30_000);
+    return () => window.clearInterval(interval);
+  }, [user?.role]);
   return (
     <RequireAuth role="admin">
       {(user) => {

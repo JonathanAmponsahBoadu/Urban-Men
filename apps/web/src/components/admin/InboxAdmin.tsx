@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useAllProducts } from "@/components/CatalogueProvider";
 import { downloadCsv } from "@/lib/csv";
 import { formatDate } from "@/lib/format";
+import { backendOn, storeApi } from "@/lib/api";
 import { useStore } from "@/lib/storage";
 import { contactMessagesStore, logActivity, notifyStore, returnsStore, setReturnStatus, subscribersStore, useCurrentUser } from "@/lib/stores";
 import { RETURN_STATUSES, type ReturnStatus } from "@/lib/types";
@@ -60,7 +61,14 @@ export function InboxAdmin() {
                     <div className="flex items-center gap-3 text-sm">
                       {waLink(m.contact, `Hello ${m.name}, this is Urban Men replying to your message.`) && <a href={waLink(m.contact, `Hello ${m.name}, this is Urban Men replying to your message.`)} className="text-gold underline-offset-4 hover:underline">Reply on WhatsApp</a>}
                       {m.contact.includes("@") && <a href={`mailto:${m.contact}`} className="text-gold underline-offset-4 hover:underline">Reply by email</a>}
-                      <button type="button" className={btnGhost} onClick={() => { contactMessagesStore.update((l) => l.map((x) => (x.id === m.id ? { ...x, handled: !x.handled } : x))); logActivity(who, `marked a message from ${m.name} as ${m.handled ? "open" : "handled"}`); }}>
+                      <button type="button" className={btnGhost} onClick={() => {
+                        contactMessagesStore.update((l) => {
+                          const next = l.map((x) => (x.id === m.id ? { ...x, handled: !x.handled } : x));
+                          if (backendOn) void storeApi("/admin/storefront-data/contact", { method: "POST", body: { items: next }, auth: true }).catch(() => {});
+                          return next;
+                        });
+                        logActivity(who, `marked a message from ${m.name} as ${m.handled ? "open" : "handled"}`);
+                      }}>
                         {m.handled ? "Reopen" : "Mark handled"}
                       </button>
                     </div>
@@ -84,7 +92,11 @@ export function InboxAdmin() {
                       <span className="font-semibold">{p?.name ?? a.slug}</span>{a.size ? ` · size ${a.size}` : ""}
                       <span className="block text-sm text-mist">{a.contact} · {formatDate(a.createdAt)}</span>
                     </span>
-                    <button type="button" className={btnGhost} onClick={() => notifyStore.update((l) => l.filter((x) => x.id !== a.id))}>Done</button>
+                    <button type="button" className={btnGhost} onClick={() => notifyStore.update((l) => {
+                      const next = l.filter((x) => x.id !== a.id);
+                      if (backendOn) void storeApi("/admin/storefront-data/notify", { method: "POST", body: { items: next }, auth: true }).catch(() => {});
+                      return next;
+                    })}>Done</button>
                   </li>
                 );
               })}

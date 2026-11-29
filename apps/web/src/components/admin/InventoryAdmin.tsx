@@ -1,8 +1,11 @@
 "use client";
 
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { patchProduct, useAllProducts, useBaseSlugs } from "@/components/CatalogueProvider";
+import { backendOn } from "@/lib/api";
+import { persistProductPatch } from "@/lib/admin-products";
 import { downloadCsv } from "@/lib/csv";
 import { displayName, formatPrice, isPreorder, totalStock } from "@/lib/format";
 import { useSiteSettings } from "@/lib/settings";
@@ -19,6 +22,7 @@ const fmtTime = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "n
  * low-stock alerts and a history of who changed what. Edits are saved in this browser until the backend exists.
  */
 export function InventoryAdmin() {
+  const router = useRouter();
   const me = useCurrentUser();
   const who = me?.name ?? "Admin";
   const products = useAllProducts();
@@ -29,6 +33,7 @@ export function InventoryAdmin() {
   const [q, setQ] = useState("");
   const [onlyLow, setOnlyLow] = useState(false);
   const [reason, setReason] = useState<StockReason>("Received new stock");
+  const [saving, setSaving] = useState<string | null>(null);
 
   const tracked = products.filter((p) => !isPreorder(p));
   const preorders = products.filter(isPreorder);
@@ -44,16 +49,31 @@ export function InventoryAdmin() {
     return true;
   });
 
-  const setStock = (slug: string, name: string, size: Size, from: number, to: number) => {
+  const setStock = async (slug: string, name: string, size: Size, from: number, to: number) => {
     const next = Math.max(0, Math.floor(to));
     if (next === from) return;
-    const product = products.find((p) => p.slug === slug)!;
-    patchProduct(slug, { stock: { ...product.stock, [size]: next } }, baseSlugs.has(slug));
+    const product = products.find((p) => p.slug === slug);
+    if (!product) {
+      showToast("Could not find this product.");
+      return;
+    }
+    setSaving(`${slug}-${size}`);
+    try {
+      const patch = { stock: { ...product.stock, [size]: next } };
+      if (backendOn) await persistProductPatch(product, patch);
+      else patchProduct(slug, patch, baseSlugs.has(slug));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not update shared inventory.");
+      setSaving(null);
+      return;
+    }
+    setSaving(null);
     stockLogStore.update((list) =>
       [{ id: `stk_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, at: new Date().toISOString(), who, slug, name, size, from, to: next, reason }, ...list].slice(0, 500),
     );
     logActivity(who, `stock ${name} ${size}: ${from} to ${next} (${reason})`);
     showToast(`${name} ${size}: ${next} in stock`);
+    if (backendOn) router.refresh();
   };
 
   const exportStock = () =>
@@ -145,18 +165,19 @@ export function InventoryAdmin() {
                     return (
                       <td key={s} className="py-3 text-center">
                         <div className="inline-flex items-center gap-1">
-                          <button type="button" aria-label={`Take one off ${displayName(p)} ${s}`} onClick={() => setStock(p.slug, displayName(p), s, n, n - 1)} disabled={n <= 0} className="h-8 w-8 rounded-md border border-white/15 hover:border-gold disabled:opacity-30">−</button>
+                          <button type="button" aria-label={`Take one off ${displayName(p)} ${s}`} onClick={() => void setStock(p.slug, displayName(p), s, n, n - 1)} disabled={n <= 0 || saving !== null} className="h-8 w-8 rounded-md border border-white/15 hover:border-gold disabled:opacity-30">−</button>
                           <input
                             key={`${p.slug}-${s}-${n}`}
                             type="number"
                             min={0}
                             defaultValue={n}
                             aria-label={`${displayName(p)} stock size ${s}`}
-                            onBlur={(e) => setStock(p.slug, displayName(p), s, n, Number(e.target.value))}
+                            disabled={saving !== null}
+                            onBlur={(e) => void setStock(p.slug, displayName(p), s, n, Number(e.target.value))}
                             onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
                             className={`w-14 rounded-md border bg-navy-deep px-1 py-1.5 text-center focus:border-gold focus:outline-none ${tone}`}
                           />
-                          <button type="button" aria-label={`Add one to ${displayName(p)} ${s}`} onClick={() => setStock(p.slug, displayName(p), s, n, n + 1)} className="h-8 w-8 rounded-md border border-white/15 hover:border-gold">+</button>
+                          <button type="button" aria-label={`Add one to ${displayName(p)} ${s}`} onClick={() => void setStock(p.slug, displayName(p), s, n, n + 1)} disabled={saving !== null} className="h-8 w-8 rounded-md border border-white/15 hover:border-gold disabled:opacity-30">+</button>
                         </div>
                       </td>
                     );

@@ -4,6 +4,8 @@
 //
 // PREVIEW: the feed works now (events from this browser). Sending real emails to the administrators, and push
 // notifications to the app, is done by the backend (see apps/backend/ARCHITECTURE.md): the same events fire there.
+import { backendOn, storeApi } from "@/lib/api";
+import { getToken } from "@/lib/session";
 import { createStore, useStore } from "@/lib/storage";
 import type { Permission } from "@/lib/permissions";
 
@@ -41,7 +43,7 @@ export type AdminNotification = {
   read: boolean;
 };
 
-export const notificationsStore = createStore<AdminNotification[]>("um.adminfeed", []);
+export const notificationsStore = createStore<AdminNotification[]>("um.adminfeed", [], !backendOn);
 
 export function adminNotify(kind: NotificationKind, title: string, body: string, href: string) {
   const item: AdminNotification = {
@@ -54,18 +56,42 @@ export function adminNotify(kind: NotificationKind, title: string, body: string,
     read: false,
   };
   notificationsStore.update((list) => [item, ...list].slice(0, 200));
+  if (backendOn && getToken()) {
+    void storeApi("/admin/storefront-data/adminfeed", { method: "POST", body: { append: item }, auth: true }).catch(() => {});
+  }
 }
 
-export const markAllRead = () => notificationsStore.update((list) => list.map((n) => ({ ...n, read: true })));
-export const markRead = (id: string) => notificationsStore.update((list) => list.map((n) => (n.id === id ? { ...n, read: true } : n)));
-export const clearNotifications = () => notificationsStore.set([]);
+export const markAllRead = () => {
+  notificationsStore.update((list) => {
+    const next = list.map((n) => ({ ...n, read: true }));
+    if (backendOn && getToken()) {
+      void storeApi("/admin/storefront-data/adminfeed", { method: "POST", body: { items: next }, auth: true }).catch(() => {});
+    }
+    return next;
+  });
+};
+export const markRead = (id: string) => {
+  notificationsStore.update((list) => {
+    const next = list.map((n) => (n.id === id ? { ...n, read: true } : n));
+    if (backendOn && getToken()) {
+      void storeApi("/admin/storefront-data/adminfeed", { method: "POST", body: { items: next }, auth: true }).catch(() => {});
+    }
+    return next;
+  });
+};
+export const clearNotifications = () => {
+  notificationsStore.set([]);
+  if (backendOn && getToken()) {
+    void storeApi("/admin/storefront-data/adminfeed", { method: "POST", body: { items: [] }, auth: true }).catch(() => {});
+  }
+};
 
 /** The two administrators and the root owner receive admin emails by default. */
 export const DEFAULT_NOTIFY_EMAILS = ["kkwesi956@gmail.com", "mandyemefa@gmail.com", "nagbrand@gmail.com"];
 
 export type NotifySettings = { emails: string[]; kinds: Record<NotificationKind, boolean> };
 const defaultKinds = Object.fromEntries(NOTIFICATION_KINDS.map((k) => [k, true])) as Record<NotificationKind, boolean>;
-export const notifySettingsStore = createStore<Partial<NotifySettings>>("um.notifysettings", {});
+export const notifySettingsStore = createStore<Partial<NotifySettings>>("um.notifysettings", {}, !backendOn);
 
 export function useNotifySettings(): NotifySettings {
   const saved = useStore(notifySettingsStore);

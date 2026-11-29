@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { useState } from "react";
 import { useAllProducts } from "@/components/CatalogueProvider";
-import { defaultSettings, saveSettings, useSiteSettings, type SiteSettings } from "@/lib/settings";
+import { defaultSettings, useSaveSettings, useSiteSettings, type SiteSettings } from "@/lib/settings";
 import { logActivity, useCurrentUser } from "@/lib/stores";
 import { showToast } from "@/lib/toast";
 import { btnGhost, btnPrimary, card, input, label } from "@/lib/ui";
@@ -13,18 +13,29 @@ const MAX_SLIDES = 6;
 export function SettingsAdmin() {
   const user = useCurrentUser();
   const current = useSiteSettings();
+  const saveSettings = useSaveSettings();
   const shirts = useAllProducts();
   const [d, setD] = useState<SiteSettings>(current);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
   const set = <K extends keyof SiteSettings>(k: K, v: SiteSettings[K]) => setD((cur) => ({ ...cur, [k]: v }));
 
   const toggleSlide = (slug: string) =>
     set("heroSlugs", d.heroSlugs.includes(slug) ? d.heroSlugs.filter((s) => s !== slug) : d.heroSlugs.length >= MAX_SLIDES ? d.heroSlugs : [...d.heroSlugs, slug]);
 
-  const save = (e: React.FormEvent) => {
+  const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    saveSettings({ ...d, returnWindowDays: Math.max(0, Math.round(Number(d.returnWindowDays) || 0)), preorderDepositPercent: Math.min(100, Math.max(0, Math.round(Number(d.preorderDepositPercent) || 0))), facebookUrl: d.facebookUrl.trim(), email: d.email.trim(), address: d.address.trim(), hours: d.hours.trim() });
-    logActivity(user?.name ?? "Admin", "updated the homepage and store settings");
-    showToast("Settings saved");
+    setSaving(true);
+    setError("");
+    try {
+      await saveSettings({ ...d, returnWindowDays: Math.max(0, Math.round(Number(d.returnWindowDays) || 0)), preorderDepositPercent: Math.min(100, Math.max(0, Math.round(Number(d.preorderDepositPercent) || 0))), facebookUrl: d.facebookUrl.trim(), email: d.email.trim(), address: d.address.trim(), hours: d.hours.trim() });
+      logActivity(user?.name ?? "Admin", "updated the homepage and store settings");
+      showToast("Settings saved for the whole shop");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save settings.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -108,7 +119,8 @@ export function SettingsAdmin() {
         </label>
       </fieldset>
 
-      <button type="submit" className={btnPrimary}>Save settings</button>
+      {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
+      <button type="submit" disabled={saving} className={`${btnPrimary} disabled:opacity-60`}>{saving ? "Saving…" : "Save settings for everyone"}</button>
     </form>
   );
 }

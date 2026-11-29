@@ -5,10 +5,10 @@
 // Nothing here is secure or shared between devices; replace with API calls later.
 import type { Product } from "@/data/products";
 import { hashPassword, INVITED_ADMINS, isRootEmail, rootEmail, rootStore, verifyRoot } from "@/lib/adminAuth";
-import { adminNotify } from "@/lib/notifications";
+import { adminNotify, notificationsStore, type AdminNotification } from "@/lib/notifications";
 import { createStore, uid, useStore } from "@/lib/storage";
-import { clearToken, setToken } from "@/lib/session";
-import { API_URL, backendOn } from "@/lib/api";
+import { clearToken, getToken, setToken } from "@/lib/session";
+import { API_URL, backendOn, storeApi } from "@/lib/api";
 import type {
   CartItem,
   ContactMessage,
@@ -41,30 +41,31 @@ export const usersStore = createStore<User[]>("um.users", []);
 export const sessionStore = createStore<string | null>("um.session", null);
 export const cartStore = createStore<CartItem[]>("um.cart", []);
 export const wishlistStore = createStore<string[]>("um.wishlist", []);
-export const ordersStore = createStore<Order[]>("um.orders", []);
-export const reviewsStore = createStore<Review[]>("um.reviews", []);
-export const inboxStore = createStore<InboxMessage[]>("um.inbox", []);
-export const requestsStore = createStore<StyleRequest[]>("um.requests", []);
-export const vouchersStore = createStore<Voucher[]>("um.vouchers", []);
-export const notifyStore = createStore<NotifyRequest[]>("um.notify", []);
-export const returnsStore = createStore<ReturnRequest[]>("um.returns", []);
-export const stockLogStore = createStore<StockLogEntry[]>("um.stocklog", []);
-export const activityStore = createStore<ActivityEntry[]>("um.activity", []);
+export const ordersStore = createStore<Order[]>("um.orders", [], !backendOn);
+export const reviewsStore = createStore<Review[]>("um.reviews", [], !backendOn);
+export const inboxStore = createStore<InboxMessage[]>("um.inbox", [], !backendOn);
+export const requestsStore = createStore<StyleRequest[]>("um.requests", [], !backendOn);
+export const vouchersStore = createStore<Voucher[]>("um.vouchers", [], !backendOn);
+export const notifyStore = createStore<NotifyRequest[]>("um.notify", [], !backendOn);
+export const returnsStore = createStore<ReturnRequest[]>("um.returns", [], !backendOn);
+export const stockLogStore = createStore<StockLogEntry[]>("um.stocklog", [], !backendOn);
+export const activityStore = createStore<ActivityEntry[]>("um.activity", [], !backendOn);
 export const recentStore = createStore<string[]>("um.recent", []);
-export const staffStore = createStore<StaffAccount[]>("um.staff", []);
-export const subscribersStore = createStore<Subscriber[]>("um.subscribers", []);
-export const contactMessagesStore = createStore<ContactMessage[]>("um.contact", []);
+export const staffStore = createStore<StaffAccount[]>("um.staff", [], !backendOn);
+export const subscribersStore = createStore<Subscriber[]>("um.subscribers", [], !backendOn);
+export const contactMessagesStore = createStore<ContactMessage[]>("um.contact", [], !backendOn);
 
 export type CatalogueEdits = {
   added: Product[];
   patches: Record<string, Partial<Product>>;
   removed: string[];
 };
+// Don't resurrect per-browser product edits when Medusa is the source of truth.
 export const catalogueEditsStore = createStore<CatalogueEdits>("um.catalogue", {
   added: [],
   patches: {},
   removed: [],
-});
+}, !backendOn);
 
 /* ---------- auth (demo: no real password check) ---------- */
 export function useCurrentUser(): User | null {
@@ -325,14 +326,16 @@ export function placeOrder(
     const low = (Object.keys(stock) as Size[]).filter((s) => stock[s] <= 3);
     if (p && low.length) adminNotify("stock", `Low stock: ${p.localName ?? p.name}`, `${low.map((s) => `${s} (${stock[s]})`).join(", ")} running low.`, "/admin/inventory");
   }
-  catalogueEditsStore.update((edits) => {
-    const patches = { ...edits.patches };
-    const added = edits.added.map((p) => (stockNow.has(p.slug) ? { ...p, stock: stockNow.get(p.slug)! } : p));
-    for (const [slug, stock] of stockNow) {
-      if (!edits.added.some((p) => p.slug === slug)) patches[slug] = { ...patches[slug], stock };
-    }
-    return { ...edits, patches, added };
-  });
+  if (!backendOn) {
+    catalogueEditsStore.update((edits) => {
+      const patches = { ...edits.patches };
+      const added = edits.added.map((p) => (stockNow.has(p.slug) ? { ...p, stock: stockNow.get(p.slug)! } : p));
+      for (const [slug, stock] of stockNow) {
+        if (!edits.added.some((p) => p.slug === slug)) patches[slug] = { ...patches[slug], stock };
+      }
+      return { ...edits, patches, added };
+    });
+  }
   sendMessage(
     user.id,
     "Urban Men",
@@ -413,13 +416,32 @@ export function customerReplyToRequest(id: string, text: string) {
 }
 
 /* ---------- admin: vouchers ---------- */
-export function saveVoucher(v: Omit<Voucher, "id"> & { id?: string }) {
-  vouchersStore.update((list) =>
-    v.id ? list.map((x) => (x.id === v.id ? ({ ...x, ...v } as Voucher) : x)) : [...list, { ...v, id: uid("vch") } as Voucher],
+export async function saveVoucher(v: Omit<Voucher, "id"> & { id?: string }) {
+  const current = backendOn
+    ? (await storeApi<{ vouchers: Voucher[] }>("/admin/storefront-data/vouchers", { auth: true })).vouchers
+    : vouchersStore.getSnapshot();
+  const next = current.reduce<Voucher[]>(
+    (list, item) => {
+      if (v.id === item.id) return [...list, { ...item, ...v } as Voucher];
+      return [...list, item];
+    },
+    [],
   );
+  if (!v.id) next.push({ ...v, id: uid("vch") } as Voucher);
+  if (backendOn) {
+    await storeApi("/admin/storefront-data/vouchers", { method: "POST", body: next, auth: true });
+  }
+  vouchersStore.set(next);
 }
-export function deleteVoucher(id: string) {
-  vouchersStore.update((list) => list.filter((v) => v.id !== id));
+export async function deleteVoucher(id: string) {
+  const current = backendOn
+    ? (await storeApi<{ vouchers: Voucher[] }>("/admin/storefront-data/vouchers", { auth: true })).vouchers
+    : vouchersStore.getSnapshot();
+  const next = current.filter((v) => v.id !== id);
+  if (backendOn) {
+    await storeApi("/admin/storefront-data/vouchers", { method: "POST", body: next, auth: true });
+  }
+  vouchersStore.set(next);
 }
 
 /* ---------- newsletter & contact form ---------- */
@@ -427,13 +449,32 @@ export function subscribeEmail(emailRaw: string): { ok: true; already: boolean }
   const email = emailRaw.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: "Please enter a valid email address." };
   if (subscribersStore.getSnapshot().some((x) => x.email === email)) return { ok: true, already: true };
-  subscribersStore.update((list) => [{ id: uid("sub"), email, createdAt: new Date().toISOString() }, ...list]);
+  const entry: Subscriber = { id: uid("sub"), email, createdAt: new Date().toISOString() };
+  subscribersStore.update((list) => [entry, ...list]);
+  if (backendOn) {
+    void storeApi("/store/storefront-data/submissions", {
+      method: "POST",
+      body: { type: "subscriber", payload: entry },
+    }).catch(() => {});
+  }
   return { ok: true, already: false };
 }
 
 export function submitContactMessage(data: { name: string; contact: string; message: string }) {
   const msg: ContactMessage = { id: uid("cm"), ...data, createdAt: new Date().toISOString(), handled: false };
-  adminNotify("enquiry", data.message.startsWith("CORPORATE ORDER ENQUIRY") ? "Corporate order enquiry" : "New message", `${data.name}: ${data.message.replace(/\s+/g, " ").slice(0, 90)}`, "/admin/inbox");
+  const title = data.message.startsWith("CORPORATE ORDER ENQUIRY") ? "Corporate order enquiry" : "New message";
+  const body = `${data.name}: ${data.message.replace(/\s+/g, " ").slice(0, 90)}`;
+  adminNotify("enquiry", title, body, "/admin/inbox");
+  if (backendOn) {
+    void storeApi("/store/storefront-data/submissions", {
+      method: "POST",
+      body: {
+        type: "contact",
+        payload: msg,
+        notification: { id: uid("nt"), at: msg.createdAt, kind: "enquiry", title, body, href: "/admin/inbox", read: false },
+      },
+    }).catch(() => {});
+  }
   return contactMessagesStore.update((list) => [msg, ...list]);
 }
 
@@ -471,26 +512,55 @@ export function saveMeasurements(userId: string, measurements: Measurements) {
 export function requestReturn(user: User, data: Omit<ReturnRequest, "id" | "userId" | "userName" | "status" | "createdAt">) {
   const req: ReturnRequest = { ...data, id: `RET-${Date.now().toString(36).toUpperCase().slice(-6)}`, userId: user.id, userName: user.name, status: "New", createdAt: new Date().toISOString() };
   returnsStore.update((list) => [req, ...list]);
-  adminNotify("return", `${data.type} request ${req.id}`, `${user.name} asked for a ${data.type.toLowerCase()} on order ${data.orderId}.`, "/admin/inbox");
+  const title = `${data.type} request ${req.id}`;
+  const body = `${user.name} asked for a ${data.type.toLowerCase()} on order ${data.orderId}.`;
+  adminNotify("return", title, body, "/admin/inbox");
+  if (backendOn) {
+    void storeApi("/store/storefront-data/submissions", {
+      method: "POST",
+      body: {
+        type: "return",
+        payload: req,
+        notification: { id: uid("nt"), at: req.createdAt, kind: "return", title, body, href: "/admin/inbox", read: false },
+      },
+    }).catch(() => {});
+  }
   sendMessage(user.id, "Urban Men", `${data.type} request ${req.id} received`, `We received your ${data.type.toLowerCase()} request for order ${data.orderId} and will reply soon.`);
   return req;
 }
 export function setReturnStatus(id: string, status: ReturnStatus) {
   const r = returnsStore.getSnapshot().find((x) => x.id === id);
   if (!r || r.status === status) return;
-  returnsStore.update((list) => list.map((x) => (x.id === id ? { ...x, status } : x)));
+  returnsStore.update((list) => {
+    const next = list.map((x) => (x.id === id ? { ...x, status } : x));
+    if (backendOn && getToken()) {
+      void storeApi("/admin/storefront-data/returns", { method: "POST", body: { items: next }, auth: true }).catch(() => {});
+    }
+    return next;
+  });
   sendMessage(r.userId, "Urban Men", `${r.type} request ${id}: ${status}`, `Your ${r.type.toLowerCase()} request for order ${r.orderId} is now "${status}".`);
 }
 
 /* ---------- back-in-stock alerts, recently viewed, activity log ---------- */
 export function requestStockAlert(slug: string, size: Size | undefined, contact: string) {
-  return notifyStore.update((list) => [{ id: uid("ntf"), slug, size, contact: contact.trim(), createdAt: new Date().toISOString() }, ...list]);
+  const entry: NotifyRequest = { id: uid("ntf"), slug, size, contact: contact.trim(), createdAt: new Date().toISOString() };
+  if (backendOn) {
+    void storeApi("/store/storefront-data/submissions", {
+      method: "POST",
+      body: { type: "notify", payload: entry },
+    }).catch(() => {});
+  }
+  return notifyStore.update((list) => [entry, ...list]);
 }
 export function trackRecentlyViewed(slug: string) {
   recentStore.update((list) => (list[0] === slug ? list : [slug, ...list.filter((s) => s !== slug)].slice(0, 12)));
 }
 export function logActivity(who: string, action: string) {
-  activityStore.update((list) => [{ id: uid("act"), at: new Date().toISOString(), who, action }, ...list].slice(0, 200));
+  const entry: ActivityEntry = { id: uid("act"), at: new Date().toISOString(), who, action };
+  activityStore.update((list) => [entry, ...list].slice(0, 200));
+  if (backendOn && getToken()) {
+    void storeApi("/admin/storefront-data/activity", { method: "POST", body: { append: entry }, auth: true }).catch(() => {});
+  }
 }
 
 /* ---------- staff accounts ---------- */
@@ -513,35 +583,35 @@ export async function addStaff(input: { name: string; email: string; password: s
     createdAt: new Date().toISOString(),
   };
 
-  // Try to create the user on the backend as well (best-effort; localStorage is the fallback)
   if (backendOn) {
     try {
-      // 1. Register auth identity
-      await fetch(`${API_URL}/auth/user/emailpass/register`, {
+      const regRes = await fetch(`${API_URL}/auth/user/emailpass/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password: input.password }),
         cache: "no-store",
       });
-      // 2. Authenticate to get a token for creating the user record
-      const authRes = await fetch(`${API_URL}/auth/user/emailpass`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password: input.password }),
-        cache: "no-store",
-      });
-      const authJson = (await authRes.json().catch(() => undefined)) as { token?: string } | undefined;
-      if (authRes.ok && authJson?.token) {
-        // 3. Create the user record in Medusa
-        await fetch(`${API_URL}/admin/users`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${authJson.token}` },
-          body: JSON.stringify({ email, first_name: firstName, last_name: rest.join(" ") || undefined }),
-          cache: "no-store",
-        });
+      if (!regRes.ok) {
+        const regErr = (await regRes.json().catch(() => undefined)) as { message?: string } | undefined;
+        return { ok: false, error: regErr?.message ?? "Could not register staff credentials on the server." };
       }
-    } catch {
-      // Backend unreachable — the localStorage record below is the fallback
+      const created = await storeApi<{ user: { id: string; email: string; first_name?: string; last_name?: string; created_at?: string } }>("/admin/users", {
+        method: "POST",
+        body: {
+          email,
+          first_name: firstName,
+          last_name: rest.join(" ") || undefined,
+          metadata: { role: input.role },
+        },
+        auth: true,
+      });
+      const userId = created.user?.id ?? account.id;
+      const savedAccount: StaffAccount = { ...account, id: userId };
+      staffStore.update((list) => [...list, savedAccount]);
+      usersStore.update((list) => [...list, { id: userId, name: account.name, email, role: "admin", staffRole: input.role, createdAt: account.createdAt }]);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "Could not create staff account on the server." };
     }
   }
 
@@ -550,10 +620,11 @@ export async function addStaff(input: { name: string; email: string; password: s
   return { ok: true };
 }
 
-const invitesSeededStore = createStore<boolean>("um.invites.seeded", false);
+const invitesSeededStore = createStore<boolean>("um.invites.seeded", false, !backendOn);
 
 /** Adds the named administrators as pending admin accounts, once. Removing one afterwards sticks. */
 export function ensureInvitedAdmins() {
+  if (backendOn) return;
   if (invitesSeededStore.getSnapshot()) return;
   invitesSeededStore.set(true);
   for (const a of INVITED_ADMINS) {
@@ -568,18 +639,78 @@ export function ensureInvitedAdmins() {
 /** Nobody can edit or remove the root owner except the root owner themselves. */
 const isRootAccount = (id: string) => isRootEmail(usersStore.getSnapshot().find((u) => u.id === id)?.email ?? staffStore.getSnapshot().find((x) => x.id === id)?.email);
 
-export function removeStaff(id: string): boolean {
+export async function removeStaff(id: string): Promise<boolean> {
   if (isRootAccount(id)) return false;
+  if (backendOn) {
+    await storeApi(`/admin/staff/${encodeURIComponent(id)}`, { method: "DELETE", auth: true });
+  }
   staffStore.update((list) => list.filter((x) => x.id !== id));
   usersStore.update((list) => list.filter((u) => u.id !== id));
   return true;
 }
 
-export function setStaffRole(id: string, role: StaffRole): boolean {
+export async function setStaffRole(id: string, role: StaffRole): Promise<boolean> {
   if (isRootAccount(id) || role === "owner") return false;
+  if (backendOn) {
+    await storeApi(`/admin/staff/${encodeURIComponent(id)}/role`, { method: "POST", body: { role }, auth: true });
+  }
   staffStore.update((list) => list.map((x) => (x.id === id ? { ...x, role } : x)));
   usersStore.update((list) => list.map((u) => (u.id === id ? { ...u, staffRole: role } : u)));
   return true;
+}
+
+/** Hydrates all shared admin operational stores from the Medusa backend. */
+export async function hydrateAdminStores(): Promise<void> {
+  if (!backendOn || !getToken()) return;
+
+  const [staffRes, activityRes, subscribersRes, contactRes, notifyRes, returnsRes, stocklogRes, feedRes] =
+    await Promise.allSettled([
+      storeApi<{ staff: Array<{ id: string; email: string; name: string; role: StaffRole; is_root: boolean; created_at: string }> }>("/admin/staff", { auth: true }),
+      storeApi<{ items: ActivityEntry[] }>("/admin/storefront-data/activity", { auth: true }),
+      storeApi<{ items: Subscriber[] }>("/admin/storefront-data/subscribers", { auth: true }),
+      storeApi<{ items: ContactMessage[] }>("/admin/storefront-data/contact", { auth: true }),
+      storeApi<{ items: NotifyRequest[] }>("/admin/storefront-data/notify", { auth: true }),
+      storeApi<{ items: ReturnRequest[] }>("/admin/storefront-data/returns", { auth: true }),
+      storeApi<{ items: StockLogEntry[] }>("/admin/storefront-data/stocklog", { auth: true }),
+      storeApi<{ items: AdminNotification[] }>("/admin/storefront-data/adminfeed", { auth: true }),
+    ]);
+
+  if (staffRes.status === "fulfilled" && Array.isArray(staffRes.value?.staff)) {
+    const mapped: StaffAccount[] = staffRes.value.staff
+      .filter((s) => !s.is_root && !isRootEmail(s.email))
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        email: s.email,
+        role: s.role,
+        salt: "",
+        hash: "",
+        pending: false,
+        createdAt: s.created_at ?? new Date().toISOString(),
+      }));
+    staffStore.set(mapped);
+  }
+  if (activityRes.status === "fulfilled" && Array.isArray(activityRes.value?.items)) {
+    activityStore.set(activityRes.value.items);
+  }
+  if (subscribersRes.status === "fulfilled" && Array.isArray(subscribersRes.value?.items)) {
+    subscribersStore.set(subscribersRes.value.items);
+  }
+  if (contactRes.status === "fulfilled" && Array.isArray(contactRes.value?.items)) {
+    contactMessagesStore.set(contactRes.value.items);
+  }
+  if (notifyRes.status === "fulfilled" && Array.isArray(notifyRes.value?.items)) {
+    notifyStore.set(notifyRes.value.items);
+  }
+  if (returnsRes.status === "fulfilled" && Array.isArray(returnsRes.value?.items)) {
+    returnsStore.set(returnsRes.value.items);
+  }
+  if (stocklogRes.status === "fulfilled" && Array.isArray(stocklogRes.value?.items)) {
+    stockLogStore.set(stocklogRes.value.items);
+  }
+  if (feedRes.status === "fulfilled" && Array.isArray(feedRes.value?.items)) {
+    notificationsStore.set(feedRes.value.items);
+  }
 }
 
 export function grantUserStaffRole(userId: string, role: StaffRole): boolean {
@@ -627,7 +758,7 @@ export function demoteStaffToCustomer(id: string): boolean {
 export async function signInAnyAdmin(email: string, password: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const normalised = email.trim().toLowerCase();
 
-  // 1. Root owner — authenticate against Railway backend, with local verifyRoot fallback
+  // 1. Root owner — backend builds must authenticate against Medusa.
   if (isRootEmail(normalised)) {
     if (backendOn) {
       try {
@@ -643,8 +774,9 @@ export async function signInAnyAdmin(email: string, password: string): Promise<{
           signInRoot(normalised);
           return { ok: true };
         }
+        return { ok: false, error: "Wrong email or password." };
       } catch {
-        // network issue — fall through to verifyRoot
+        return { ok: false, error: "We could not reach the shop server. Please try again." };
       }
     }
     if (await verifyRoot(normalised, password)) {
@@ -728,13 +860,14 @@ export async function signInAnyAdmin(email: string, password: string): Promise<{
       if (authRes.status !== 0 && authRes.status < 500) {
         return { ok: false, error: serverMessage ?? "Wrong email or password." };
       }
-      // Server error — fall through to local fallback below
+      return { ok: false, error: serverMessage ?? "We could not sign you in. Please try again." };
     } catch {
-      // Network error — fall through to local fallback
+      return { ok: false, error: "We could not reach the shop server. Please try again." };
     }
   }
 
-  // 3. Local fallback — used when backend is unreachable (backendOn === false or network error)
+  // 3. Local demo sign-in is available only when the backend is not configured.
+  if (backendOn) return { ok: false, error: "The shop server did not authenticate this staff account." };
   ensureInvitedAdmins();
   const account = staffStore.getSnapshot().find((x) => x.email === normalised);
   if (!account) return { ok: false, error: "Wrong email or password." };

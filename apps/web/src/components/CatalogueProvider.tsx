@@ -1,12 +1,15 @@
 "use client";
 
-// Gives every client component the product list: the built-in products plus
-// whatever the admin added/edited in this browser (frontend-only stand-in for the backend).
-import { createContext, useContext, useMemo } from "react";
+// Gives every client component the product list; Medusa is authoritative when connected.
+// When backendOn=true the backend IS the single source of truth — no localStorage overlay.
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { usePathname } from "next/navigation";
 import type { Product } from "@/data/products";
 import { backendOn } from "@/lib/api";
-import { catalogueEditsStore, type CatalogueEdits } from "@/lib/stores";
+import { getAdminProducts, getProducts } from "@/lib/catalogue";
+import { catalogueEditsStore, type CatalogueEdits, useCurrentUser } from "@/lib/stores";
 import { useStore } from "@/lib/storage";
+import { showToast } from "@/lib/toast";
 
 type Ctx = { base: Product[] };
 const CatalogueContext = createContext<Ctx>({ base: [] });
@@ -21,15 +24,60 @@ export function mergeCatalogue(base: Product[], edits: CatalogueEdits): Product[
 }
 
 export function CatalogueProvider({ base, children }: { base: Product[]; children: React.ReactNode }) {
-  const value = useMemo(() => ({ base }), [base]);
+  const pathname = usePathname();
+  const user = useCurrentUser();
+  const adminView = pathname.startsWith("/admin") && user?.role === "admin";
+  const [refreshedBase, setRefreshedBase] = useState<{ source: Product[]; adminView: boolean; products: Product[] } | null>(null);
+  const currentBase = refreshedBase?.source === base && refreshedBase.adminView === adminView ? refreshedBase.products : base;
+  useEffect(() => {
+    if (!backendOn) return;
+    let active = true;
+    let notified = false;
+    const refresh = async () => {
+      try {
+        const fresh = adminView ? await getAdminProducts() : await getProducts();
+        if (active) {
+          setRefreshedBase({ source: base, adminView, products: fresh });
+          notified = false;
+        }
+      } catch (error) {
+        console.error("Could not refresh the shared product catalogue.", error);
+        if (active && !notified) {
+          showToast("Could not refresh the shop catalogue. Check your connection.");
+          notified = true;
+        }
+      }
+    };
+    void refresh();
+    const onRefresh = () => void refresh();
+    window.addEventListener("um:catalogue-refresh", onRefresh);
+    const interval = window.setInterval(refresh, 15_000);
+    return () => {
+      active = false;
+      window.removeEventListener("um:catalogue-refresh", onRefresh);
+      window.clearInterval(interval);
+    };
+  }, [adminView, base]);
+  const value = useMemo(() => ({ base: currentBase }), [currentBase]);
   return <CatalogueContext.Provider value={value}>{children}</CatalogueContext.Provider>;
+}
+
+/** Triggers an immediate catalogue re-fetch from Medusa across the current tab. */
+export function refreshCatalogue() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("um:catalogue-refresh"));
+  }
 }
 
 /** Every product, including ones the admin hid. For the admin screens. */
 export function useAllProducts(): Product[] {
   const { base } = useContext(CatalogueContext);
+  // When the backend is live, `base` is already refreshed from Medusa every 15 s — never overlay it with local edits.
   const edits = useStore(catalogueEditsStore);
-  return useMemo(() => mergeCatalogue(base, edits), [base, edits]);
+  return useMemo(
+    () => (backendOn ? base : mergeCatalogue(base, edits)),
+    [base, edits],
+  );
 }
 
 /** Only products shoppers may see (the admin can hide any product). */
@@ -48,8 +96,13 @@ export function useBaseSlugs(): Set<string> {
   return useMemo(() => new Set(base.map((p) => p.slug)), [base]);
 }
 
-/* ---------- admin actions ---------- */
+/* ---------- admin actions ----------
+ * When backendOn=true the caller (ProductForm, ProductsAdmin) has already saved to Medusa.
+ * The 15-second poll in CatalogueProvider will refresh base from Medusa shortly.
+ * We skip writing to catalogueEditsStore so stale in-memory data never overlays the backend.
+ */
 export function saveProduct(product: Product, isBase: boolean, previousSlug?: string): boolean {
+  if (backendOn) return true; // Medusa is the source of truth; polling will refresh the list.
   return catalogueEditsStore.update((edits) => {
     const oldSlug = previousSlug ?? product.slug;
     if (isBase) {
@@ -65,6 +118,7 @@ export function saveProduct(product: Product, isBase: boolean, previousSlug?: st
 }
 
 export function patchProduct(slug: string, patch: Partial<Product>, isBase: boolean): boolean {
+  if (backendOn) return true;
   return catalogueEditsStore.update((edits) =>
     isBase
       ? { ...edits, patches: { ...edits.patches, [slug]: { ...edits.patches[slug], ...patch } } }
@@ -73,6 +127,7 @@ export function patchProduct(slug: string, patch: Partial<Product>, isBase: bool
 }
 
 export function deleteProduct(slug: string, isBase: boolean): boolean {
+  if (backendOn) return true;
   return catalogueEditsStore.update((edits) =>
     isBase
       ? { ...edits, removed: [...new Set([...edits.removed, slug])] }
@@ -81,6 +136,7 @@ export function deleteProduct(slug: string, isBase: boolean): boolean {
 }
 
 export function restoreBaseProduct(slug: string): boolean {
+  if (backendOn) return true;
   return catalogueEditsStore.update((edits) => {
     const patches = { ...edits.patches };
     delete patches[slug];

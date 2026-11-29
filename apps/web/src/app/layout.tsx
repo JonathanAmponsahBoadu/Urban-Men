@@ -1,15 +1,20 @@
 import type { Metadata } from "next";
 import { Bodoni_Moda, DM_Sans } from "next/font/google";
+import { connection } from "next/server";
 import { AnnouncementBar } from "@/components/AnnouncementBar";
 import { BottomNav } from "@/components/BottomNav";
 import { CatalogueProvider } from "@/components/CatalogueProvider";
 import { ConsentBanner } from "@/components/ConsentBanner";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
+import { SiteSettingsProvider } from "@/lib/settings";
+import { StorefrontDataProvider } from "@/components/StorefrontDataProvider";
 import { themeInitScript } from "@/components/ThemeToggle";
 import { Toaster } from "@/components/Toaster";
 import { WhatsAppFab } from "@/components/WhatsAppFab";
 import { getProducts } from "@/lib/catalogue";
+import { getInitialStorefrontData } from "@/lib/storefront-data";
+import { backendOn } from "@/lib/api";
 import { SITE_URL } from "@/lib/siteUrl";
 import "./globals.css";
 
@@ -54,7 +59,8 @@ const organizationJsonLd = {
 };
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
-  const baseProducts = await getProducts();
+  if (backendOn) await connection();
+  const [baseProducts, storefrontData] = await Promise.all([getProducts(), getInitialStorefrontData()]);
   return (
     <html lang="en" data-theme="dark" suppressHydrationWarning className={`${bodoni.variable} ${dmSans.variable}`}>
       <head>
@@ -63,19 +69,23 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-dvh">
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationJsonLd) }} />
         <CatalogueProvider base={baseProducts}>
-          <a href="#main-content" className="sr-only z-100 rounded-md bg-gold px-4 py-2 font-semibold text-navy focus:not-sr-only focus:fixed focus:left-4 focus:top-4">
-            Skip to content
-          </a>
-          <AnnouncementBar />
-          <SiteHeader />
-          <div id="main-content" tabIndex={-1} className="outline-none">
-            {children}
-          </div>
-          <SiteFooter />
-          <BottomNav />
-          <WhatsAppFab />
-          <Toaster />
-          <ConsentBanner />
+          <SiteSettingsProvider initial={storefrontData.settings}>
+            <StorefrontDataProvider initialVouchers={storefrontData.vouchers}>
+              <a href="#main-content" className="sr-only z-100 rounded-md bg-gold px-4 py-2 font-semibold text-navy focus:not-sr-only focus:fixed focus:left-4 focus:top-4">
+                Skip to content
+              </a>
+              <AnnouncementBar />
+              <SiteHeader />
+              <div id="main-content" tabIndex={-1} className="outline-none">
+                {children}
+              </div>
+              <SiteFooter />
+              <BottomNav />
+              <WhatsAppFab />
+              <Toaster />
+              <ConsentBanner />
+            </StorefrontDataProvider>
+          </SiteSettingsProvider>
         </CatalogueProvider>
       </body>
     </html>

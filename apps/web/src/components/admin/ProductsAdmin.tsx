@@ -4,8 +4,9 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import { deleteProduct, patchProduct, restoreBaseProduct, useAllProducts, useBaseSlugs } from "@/components/CatalogueProvider";
-import { backendOn, storeApi } from "@/lib/api";
+import { deleteProduct, patchProduct, refreshCatalogue, restoreBaseProduct, useAllProducts, useBaseSlugs } from "@/components/CatalogueProvider";
+import { backendOn } from "@/lib/api";
+import { deleteSharedProduct, persistProductPatch } from "@/lib/admin-products";
 import { downloadCsv, parseCsv } from "@/lib/csv";
 import { displayName, formatPrice, totalStock } from "@/lib/format";
 import { useStore } from "@/lib/storage";
@@ -13,6 +14,7 @@ import { catalogueEditsStore, logActivity, useCurrentUser } from "@/lib/stores";
 import { showToast } from "@/lib/toast";
 import { SIZES } from "@/lib/types";
 import { btnGhost, btnOutline, btnPrimary, card, input } from "@/lib/ui";
+import type { Product } from "@/data/products";
 
 const cell = "w-14 rounded-md border border-white/15 bg-navy-deep px-2 py-1.5 text-center text-sm focus:border-gold focus:outline-none";
 
@@ -30,143 +32,7 @@ export function ProductsAdmin() {
   const [bulkPrice, setBulkPrice] = useState("");
   const [bulkStock, setBulkStock] = useState("");
   const [pendingDelete, setPendingDelete] = useState<{ slug: string; name: string; isBase: boolean } | null>(null);
-  const [isSyncing, setIsSyncing] = useState(false);
-
-  const localPatchesCount = Object.keys(edits.patches).length;
-  const localAddedCount = edits.added.length;
-  const hasLocalEdits = localPatchesCount > 0 || localAddedCount > 0;
-
-  const syncAllToDatabase = async () => {
-    if (!backendOn) {
-      showToast("Backend is offline");
-      return;
-    }
-    setIsSyncing(true);
-    try {
-      let count = 0;
-      // 1. Sync patched products
-      for (const [slug] of Object.entries(edits.patches)) {
-        const prod = products.find((p) => p.slug === slug);
-        if (!prod) continue;
-        let id = prod.id;
-        if (!id) {
-          const lookup = await storeApi<{ products: Array<{ id: string }> }>(
-            `/admin/products?handle=${encodeURIComponent(slug)}`,
-            { auth: true }
-          ).catch(() => undefined);
-          id = lookup?.products?.[0]?.id;
-        }
-        if (id) {
-          await storeApi(`/admin/products/${id}`, {
-            method: "POST",
-            body: {
-              title: prod.name,
-              handle: prod.slug,
-              description: prod.description,
-              status: prod.published !== false ? "published" : "draft",
-              thumbnail: prod.images[0]?.src,
-              images: prod.images.map((img) => ({ url: img.src })),
-              metadata: {
-                note: prod.note,
-                local_name: prod.localName ?? null,
-                local_meaning: prod.localMeaning ?? null,
-                sleeve: prod.sleeve,
-                colour: prod.colour,
-                colour_hex: prod.colourHex ?? null,
-                includes_trousers: Boolean(prod.includesTrousers),
-                badge: prod.badge ?? null,
-                features: prod.features,
-                preorder: Boolean(prod.preorder?.open),
-                ready_by: prod.preorder?.readyBy ?? null,
-                color_variants: prod.colorVariants ?? null,
-                position: prod.position ?? null,
-                image_kinds: prod.images.map((img) => img.kind),
-                published: prod.published !== false,
-              },
-            },
-            auth: true,
-          });
-          count++;
-        }
-      }
-
-      // 2. Sync newly added products
-      for (const p of edits.added) {
-        let id = p.id;
-        if (!id) {
-          const lookup = await storeApi<{ products: Array<{ id: string }> }>(
-            `/admin/products?handle=${encodeURIComponent(p.slug)}`,
-            { auth: true }
-          ).catch(() => undefined);
-          id = lookup?.products?.[0]?.id;
-        }
-        const metadata = {
-          note: p.note,
-          local_name: p.localName ?? null,
-          local_meaning: p.localMeaning ?? null,
-          sleeve: p.sleeve,
-          colour: p.colour,
-          colour_hex: p.colourHex ?? null,
-          includes_trousers: Boolean(p.includesTrousers),
-          badge: p.badge ?? null,
-          features: p.features,
-          preorder: Boolean(p.preorder?.open),
-          ready_by: p.preorder?.readyBy ?? null,
-          color_variants: p.colorVariants ?? null,
-          position: p.position ?? null,
-          image_kinds: p.images.map((img) => img.kind),
-          published: p.published !== false,
-        };
-        if (id) {
-          await storeApi(`/admin/products/${id}`, {
-            method: "POST",
-            body: {
-              title: p.name,
-              handle: p.slug,
-              description: p.description,
-              status: p.published !== false ? "published" : "draft",
-              thumbnail: p.images[0]?.src,
-              images: p.images.map((img) => ({ url: img.src })),
-              metadata,
-            },
-            auth: true,
-          });
-        } else {
-          await storeApi(`/admin/products`, {
-            method: "POST",
-            body: {
-              title: p.name,
-              handle: p.slug,
-              description: p.description,
-              status: p.published !== false ? "published" : "draft",
-              thumbnail: p.images[0]?.src,
-              images: p.images.map((img) => ({ url: img.src })),
-              options: [{ title: "Size", values: ["L", "XL", "2XL", "3XL"] }],
-              variants: SIZES.map((size) => ({
-                title: size,
-                sku: `UM-${p.slug}-${size}`.toUpperCase(),
-                options: { Size: size },
-                prices: [{ amount: p.price ?? 300, currency_code: "ghs" }],
-              })),
-              sales_channels: [
-                { id: "sc_01M4TMP37T47S11X5P2CAZ0KQH" },
-                { id: "sc_01M4TMP37TQA3F8EEXHZ57NEB7" },
-              ],
-              metadata,
-            },
-            auth: true,
-          });
-        }
-        count++;
-      }
-
-      showToast(`Successfully synced ${count} product(s) & photos to the database!`);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "Sync failed");
-    } finally {
-      setIsSyncing(false);
-    }
-  };
+  const [saving, setSaving] = useState(false);
 
   const toInt = (v: string) => Math.max(0, Math.floor(Number(v) || 0));
   const toMoney = (v: string) => Math.max(0, Math.round((Number(v) || 0) * 100) / 100);
@@ -177,71 +43,61 @@ export function ProductsAdmin() {
   const allPicked = shown.length > 0 && pickedShown.length === shown.length;
 
   const toggle = (slug: string) => setPicked((cur) => (cur.includes(slug) ? cur.filter((s) => s !== slug) : [...cur, slug]));
-  const apply = (fn: (slug: string, isBase: boolean) => void, message: string) => {
-    pickedShown.forEach((p) => fn(p.slug, baseSlugs.has(p.slug)));
-    logActivity(who, `${message} for ${pickedShown.length} product${pickedShown.length === 1 ? "" : "s"}`);
-    showToast(`${message}: ${pickedShown.length} updated`);
+  const savePatch = async (product: Product, patch: Partial<Product>) => {
+    if (backendOn) await persistProductPatch(product, patch);
+    else patchProduct(product.slug, patch, baseSlugs.has(product.slug));
   };
 
-  const toggleLive = async (p: (typeof products)[number], isBase: boolean) => {
-    const nextLive = p.published === false;
-    patchProduct(p.slug, { published: nextLive }, isBase);
-    logActivity(who, `${nextLive ? "showed" : "hid"} ${p.name}`);
-    if (backendOn) {
+  const syncRefresh = () => {
+    if (!backendOn) return;
+    refreshCatalogue();
+    router.refresh();
+    void fetch("/api/revalidate", { method: "POST" }).catch(() => {});
+  };
+
+  const apply = async (getPatch: (product: Product) => Partial<Product>, message: string) => {
+    setSaving(true);
+    let updated = 0;
+    let failure: unknown;
+    for (const product of pickedShown) {
       try {
-        let id = p.id;
-        if (!id) {
-          const lookup = await storeApi<{ products: Array<{ id: string }> }>(
-            `/admin/products?handle=${encodeURIComponent(p.slug)}`,
-            { auth: true }
-          ).catch(() => undefined);
-          id = lookup?.products?.[0]?.id;
-        }
-        if (id) {
-          await storeApi(`/admin/products/${id}`, {
-            method: "POST",
-            body: {
-              status: nextLive ? "published" : "draft",
-              metadata: { published: nextLive },
-            },
-            auth: true,
-          });
-        }
+        await savePatch(product, getPatch(product));
+        updated++;
       } catch (err) {
-        console.error("Failed to sync visibility to backend:", err);
+        failure = err;
+        break;
       }
+    }
+    setSaving(false);
+    if (updated > 0) {
+      logActivity(who, `${message} for ${updated} product${updated === 1 ? "" : "s"}`);
+      syncRefresh();
+    }
+    if (failure) {
+      showToast(`${updated} updated; stopped because ${failure instanceof Error ? failure.message : "the server rejected a change"}`);
+    } else {
+      showToast(`${message}: ${updated} updated`);
     }
   };
 
-  const setBulkVisibility = async (published: boolean) => {
-    const word = published ? "made visible" : "hid";
-    apply((s, b) => patchProduct(s, { published }, b), word);
-    if (backendOn) {
-      for (const p of pickedShown) {
-        try {
-          let id = p.id;
-          if (!id) {
-            const lookup = await storeApi<{ products: Array<{ id: string }> }>(
-              `/admin/products?handle=${encodeURIComponent(p.slug)}`,
-              { auth: true }
-            ).catch(() => undefined);
-            id = lookup?.products?.[0]?.id;
-          }
-          if (id) {
-            await storeApi(`/admin/products/${id}`, {
-              method: "POST",
-              body: {
-                status: published ? "published" : "draft",
-                metadata: { published },
-              },
-              auth: true,
-            });
-          }
-        } catch (err) {
-          console.error("Failed to sync bulk visibility to backend:", err);
-        }
-      }
+  const toggleLive = async (p: Product) => {
+    const nextLive = p.published === false;
+    setSaving(true);
+    try {
+      await savePatch(p, { published: nextLive });
+      logActivity(who, `${nextLive ? "showed" : "hid"} ${p.name}`);
+      showToast(nextLive ? "Product is visible on the shop" : "Product hidden from the shop");
+      syncRefresh();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not update product visibility");
+    } finally {
+      setSaving(false);
     }
+  };
+
+  const setBulkVisibility = (published: boolean) => {
+    const word = published ? "made visible" : "hid";
+    void apply(() => ({ published }), word);
   };
 
   const exportCsv = () =>
@@ -261,6 +117,8 @@ export function ProductsAdmin() {
     }
     let updated = 0;
     let skipped = 0;
+    let failed = 0;
+    let firstError = "";
     for (const r of rows.slice(1)) {
       const p = products.find((x) => x.slug === r[col("slug")]?.trim());
       if (!p) { skipped++; continue; }
@@ -274,11 +132,19 @@ export function ProductsAdmin() {
       }
       if (touched) patch.stock = stock;
       if (col("visible") >= 0 && r[col("visible")]) patch.published = !/^(no|false|0|hidden)$/i.test(r[col("visible")].trim());
-      patchProduct(p.slug, patch, baseSlugs.has(p.slug));
-      updated++;
+      try {
+        await savePatch(p, patch);
+        updated++;
+      } catch (err) {
+        failed++;
+        if (!firstError) firstError = err instanceof Error ? err.message : "The server rejected a change.";
+      }
     }
-    logActivity(who, `imported a CSV: ${updated} updated, ${skipped} skipped`);
-    showToast(`CSV imported: ${updated} updated, ${skipped} skipped`);
+    if (updated > 0) {
+      logActivity(who, `imported a CSV: ${updated} updated, ${skipped} skipped`);
+      syncRefresh();
+    }
+    showToast(`CSV import: ${updated} updated, ${skipped} skipped, ${failed} failed${firstError ? ` — ${firstError}` : ""}`);
     if (fileInput.current) fileInput.current.value = "";
   };
 
@@ -288,29 +154,18 @@ export function ProductsAdmin() {
         <h2 className="font-display text-3xl">Products &amp; stock</h2>
         <Link href="/admin/products/new" className={btnPrimary}>Add a new style</Link>
       </div>
-      <p className="mt-2 text-mist">Change a price or stock count and it updates on the shop straight away. Click a name to edit everything.</p>
+      <p className="mt-2 text-mist">
+        {backendOn
+          ? "Change a price or stock count and it updates on the shop. Click a name to edit everything."
+          : "Changes are saved only in this browser until the shared shop backend is connected. Click a name to edit everything."}
+      </p>
 
-      {hasLocalEdits && (
+      {!backendOn ? (
         <div className="mt-4 rounded-md border border-gold/40 bg-gold/10 p-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="font-semibold text-gold">Local browser changes &amp; uploaded photos detected</p>
-              <p className="mt-1 text-xs text-mist">
-                You have {localPatchesCount > 0 ? `${localPatchesCount} edited style(s)` : ""}{localPatchesCount > 0 && localAddedCount > 0 ? " and " : ""}{localAddedCount > 0 ? `${localAddedCount} custom style(s)` : ""} stored in this browser.
-                Click below to sync them all to the Railway database so they appear across all phones and devices.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={syncAllToDatabase}
-              disabled={isSyncing}
-              className="shrink-0 rounded-full bg-gold px-5 py-2.5 text-sm font-semibold text-navy transition-opacity hover:bg-gold-light disabled:opacity-50"
-            >
-              {isSyncing ? "Syncing to server…" : "Sync All to Database"}
-            </button>
-          </div>
+          <p className="font-semibold text-gold">Product changes are not shared between devices</p>
+          <p className="mt-1 text-xs text-mist">The shared shop backend is not connected. Product changes will be saved only in this browser.</p>
         </div>
-      )}
+      ) : null}
 
       <div className="mt-6 flex flex-wrap items-center gap-3">
         <label className="sr-only" htmlFor="prod-q">Search products</label>
@@ -335,13 +190,13 @@ export function ProductsAdmin() {
           <label className="text-xs uppercase tracking-[0.2em] text-mist">Set price (GH₵)
             <span className="mt-1 flex gap-2">
               <input type="number" min={0} step="0.01" value={bulkPrice} onChange={(e) => setBulkPrice(e.target.value)} className={`${cell} w-24`} />
-              <button type="button" disabled={bulkPrice === ""} className={btnOutline} onClick={() => { apply((s, b) => patchProduct(s, { price: toMoney(bulkPrice) }, b), `set price to ${bulkPrice}`); setBulkPrice(""); }}>Apply</button>
+              <button type="button" disabled={bulkPrice === "" || saving} className={btnOutline} onClick={() => { void apply(() => ({ price: toMoney(bulkPrice) }), `set price to ${bulkPrice}`); setBulkPrice(""); }}>Apply</button>
             </span>
           </label>
           <label className="text-xs uppercase tracking-[0.2em] text-mist">Add units to every size
             <span className="mt-1 flex gap-2">
               <input type="number" min={0} value={bulkStock} onChange={(e) => setBulkStock(e.target.value)} className={`${cell} w-20`} />
-              <button type="button" disabled={bulkStock === ""} className={btnOutline} onClick={() => { apply((s, b) => { const p = products.find((x) => x.slug === s)!; patchProduct(s, { stock: Object.fromEntries(SIZES.map((z) => [z, p.stock[z] + toInt(bulkStock)])) as typeof p.stock }, b); }, `added ${bulkStock} units per size`); setBulkStock(""); }}>Add</button>
+              <button type="button" disabled={bulkStock === "" || saving} className={btnOutline} onClick={() => { void apply((p) => ({ stock: Object.fromEntries(SIZES.map((z) => [z, p.stock[z] + toInt(bulkStock)])) as typeof p.stock }), `added ${bulkStock} units per size`); setBulkStock(""); }}>Add</button>
             </span>
           </label>
           <button type="button" className={btnOutline} onClick={() => setBulkVisibility(true)}>Show on shop</button>
@@ -389,7 +244,15 @@ export function ProductsAdmin() {
                       defaultValue={p.price ?? ""}
                       onBlur={(e) => {
                         const v = e.target.value === "" ? undefined : toMoney(e.target.value);
-                        if (v !== p.price) { patchProduct(p.slug, { price: v }, isBase); logActivity(who, `changed the price of ${p.name} to ${v ?? "none"}`); showToast("Price updated"); }
+                        if (v !== p.price) {
+                          setSaving(true);
+                          void savePatch(p, { price: v }).then(() => {
+                            logActivity(who, `changed the price of ${p.name} to ${v ?? "none"}`);
+                            showToast("Price updated");
+                            syncRefresh();
+                          }).catch((err: unknown) => showToast(err instanceof Error ? err.message : "Could not update price"))
+                            .finally(() => setSaving(false));
+                        }
                       }}
                       className={`${cell} mt-1 block w-24`}
                     />
@@ -408,7 +271,15 @@ export function ProductsAdmin() {
                             defaultValue={p.stock[s]}
                             onBlur={(e) => {
                               const v = toInt(e.target.value);
-                              if (v !== p.stock[s]) { patchProduct(p.slug, { stock: { ...p.stock, [s]: v } }, isBase); logActivity(who, `set ${p.name} size ${s} stock to ${v}`); showToast("Stock updated"); }
+                              if (v !== p.stock[s]) {
+                                setSaving(true);
+                                void savePatch(p, { stock: { ...p.stock, [s]: v } }).then(() => {
+                                  logActivity(who, `set ${p.name} size ${s} stock to ${v}`);
+                                  showToast("Stock updated");
+                                  syncRefresh();
+                                }).catch((err: unknown) => showToast(err instanceof Error ? err.message : "Could not update stock"))
+                                  .finally(() => setSaving(false));
+                              }
                             }}
                             className={`${cell} mt-1 block`}
                           />
@@ -421,7 +292,8 @@ export function ProductsAdmin() {
                 <div className="flex items-center gap-3 lg:flex-col lg:items-stretch" onClick={(e) => e.stopPropagation()}>
                   <button
                     type="button"
-                    onClick={() => toggleLive(p, isBase)}
+                    disabled={saving}
+                    onClick={() => void toggleLive(p)}
                     aria-pressed={live}
                     className={`rounded-full px-4 py-2 text-sm font-semibold ${live ? "bg-emerald-400/15 text-emerald-700 dark:text-emerald-300" : "bg-white/10 text-mist"}`}
                   >
@@ -443,7 +315,7 @@ export function ProductsAdmin() {
         {shown.length === 0 && <li className="text-mist">Nothing matches.</li>}
       </ul>
 
-      {edits.removed.length > 0 && (
+      {!backendOn && edits.removed.length > 0 && (
         <div className={`${card} mt-8 p-5`}>
           <p className="font-semibold">Deleted built-in products</p>
           <ul className="mt-3 flex flex-wrap gap-3">
@@ -474,23 +346,17 @@ export function ProductsAdmin() {
                   if (backendOn) {
                     try {
                       const prod = products.find((p) => p.slug === target.slug);
-                      let id = prod?.id;
-                      if (!id) {
-                        const lookup = await storeApi<{ products: Array<{ id: string }> }>(
-                          `/admin/products?handle=${encodeURIComponent(target.slug)}`,
-                          { auth: true }
-                        ).catch(() => undefined);
-                        id = lookup?.products?.[0]?.id;
-                      }
-                      if (id) {
-                        await storeApi(`/admin/products/${id}`, { method: "DELETE", auth: true });
-                      }
+                      if (!prod) throw new Error("Could not find the product to delete.");
+                      if (backendOn) await deleteSharedProduct(prod);
+                      else deleteProduct(target.slug, target.isBase);
                     } catch (err) {
                       showToast(err instanceof Error ? err.message : "Could not delete from backend");
                       return;
                     }
+                  } else {
+                    deleteProduct(target.slug, target.isBase);
                   }
-                  deleteProduct(target.slug, target.isBase);
+                  syncRefresh();
                   logActivity(who, `deleted ${target.name}`);
                   showToast("Product deleted");
                 }}

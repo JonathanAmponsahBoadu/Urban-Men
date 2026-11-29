@@ -48,7 +48,9 @@ type ApiVariant = {
   title: string;
   inventory_quantity?: number | null;
   calculated_price?: { calculated_amount?: number | null } | null;
+  prices?: { amount: number; currency_code: string }[];
   options?: { value?: string }[];
+  inventory_items?: { inventory_item_id?: string }[];
 };
 type ApiProduct = {
   id: string;
@@ -63,9 +65,13 @@ type ApiProduct = {
   variants?: ApiVariant[];
 };
 
-const FIELDS = [
+export const PRODUCT_FIELDS = [
   "id", "title", "subtitle", "handle", "status", "description", "thumbnail", "metadata", "*images",
-  "*variants", "+variants.inventory_quantity", "*variants.calculated_price", "*variants.options",
+  "*variants", "+variants.inventory_quantity", "*variants.calculated_price", "*variants.options", "*variants.prices",
+].join(",");
+const ADMIN_PRODUCT_FIELDS = [
+  "id", "title", "subtitle", "handle", "status", "description", "thumbnail", "metadata", "*images",
+  "*variants", "*variants.options", "*variants.prices", "*variants.inventory_items",
 ].join(",");
 
 let regionId: Promise<string> | undefined;
@@ -87,7 +93,7 @@ function imageSrc(url: string) {
   return at >= 0 ? url.slice(at) : url;
 }
 
-function fromApi(p: ApiProduct): Product {
+export function fromApi(p: ApiProduct): Product {
   const m = p.metadata ?? {};
   const kinds = Array.isArray(m.image_kinds) ? (m.image_kinds as string[]) : [];
   const urls = (p.images?.length ? p.images.map((i) => i.url) : p.thumbnail ? [p.thumbnail] : []).filter(Boolean);
@@ -105,7 +111,7 @@ function fromApi(p: ApiProduct): Product {
     if (!SIZES.includes(size)) continue;
     variantIds[size] = v.id;
     stock[size] = Math.max(0, v.inventory_quantity ?? 0);
-    price ??= v.calculated_price?.calculated_amount ?? undefined;
+    price ??= v.calculated_price?.calculated_amount ?? v.prices?.find((x) => x.currency_code.toLowerCase() === "ghs")?.amount;
   }
 
   const preorder = m.preorder === true;
@@ -126,6 +132,7 @@ function fromApi(p: ApiProduct): Product {
     badge: badge === "New" || badge === "Signature" || badge === "Popular" || badge === "Limited edition" ? badge : undefined,
     features: Array.isArray(m.features) ? (m.features as string[]) : [],
     price,
+    compareAtPrice: typeof m.compare_at_price === "number" ? m.compare_at_price : undefined,
     stock,
     position: typeof m.position === "number" ? m.position : undefined,
     colorVariants: Array.isArray(m.color_variants) ? (m.color_variants as ColorVariant[]) : undefined,
@@ -149,17 +156,43 @@ function sortLikeCatalogue(list: Product[]) {
 
 async function loadAll(): Promise<Product[]> {
   if (!backendOn) return builtIn;
-  try {
-    const region = await getRegionId();
-    const { products } = await storeApi<{ products: ApiProduct[] }>(
-      `/store/products?limit=100&region_id=${region}&fields=${encodeURIComponent(FIELDS)}`,
-      { revalidate: 60 },
-    );
-    return products.length ? sortLikeCatalogue(products.map(fromApi)) : builtIn;
-  } catch (error) {
-    console.error("Could not load products from the shop backend; showing the built-in list.", error);
-    return builtIn;
-  }
+  const region = await getRegionId();
+  const { products } = await storeApi<{ products: ApiProduct[] }>(
+    `/store/products?limit=100&region_id=${region}&fields=${encodeURIComponent(PRODUCT_FIELDS)}`,
+  );
+  return sortLikeCatalogue(products.map(fromApi));
+}
+
+export async function getAdminProducts(): Promise<Product[]> {
+  if (!backendOn) return builtIn;
+  const [productResponse, inventoryResponse] = await Promise.all([
+    storeApi<{ products: ApiProduct[] }>(
+      `/admin/products?limit=100&fields=${encodeURIComponent(ADMIN_PRODUCT_FIELDS)}`,
+      { auth: true },
+    ),
+    storeApi<{
+      inventory_items: {
+        id: string;
+        stocked_quantity?: number;
+        location_levels?: { stocked_quantity?: number }[];
+      }[];
+    }>("/admin/inventory-items?limit=1000&fields=id,stocked_quantity,*location_levels", { auth: true }),
+  ]);
+  const quantityByItem = new Map(inventoryResponse.inventory_items.map((item) => [
+    item.id,
+    item.location_levels?.reduce((sum, level) => sum + (level.stocked_quantity ?? 0), 0) ?? item.stocked_quantity ?? 0,
+  ]));
+  const products = productResponse.products.map((product) => ({
+    ...product,
+    variants: product.variants?.map((variant) => ({
+      ...variant,
+      inventory_quantity: (variant.inventory_items ?? []).reduce(
+        (sum, item) => sum + (item.inventory_item_id ? quantityByItem.get(item.inventory_item_id) ?? 0 : 0),
+        0,
+      ),
+    })),
+  }));
+  return sortLikeCatalogue(products.map(fromApi));
 }
 
 /* ---------- public API (unchanged for the components) ---------- */

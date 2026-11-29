@@ -140,8 +140,16 @@ export function StaffAdmin() {
                 <select
                   id={`role-${s.id}`}
                   value={s.role}
-                  onChange={(e) => {
-                    if (setStaffRole(s.id, e.target.value as StaffRole)) logActivity(who, `changed ${s.name} to ${e.target.value}`);
+                  onChange={async (e) => {
+                    const nextRole = e.target.value as StaffRole;
+                    try {
+                      if (await setStaffRole(s.id, nextRole)) {
+                        logActivity(who, `changed ${s.name} to ${nextRole}`);
+                        showToast(`Updated ${s.name} to ${nextRole}`);
+                      }
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : "Could not update role on server.");
+                    }
                   }}
                   className={`${input} w-36 py-1.5`}
                 >
@@ -149,8 +157,16 @@ export function StaffAdmin() {
                 </select>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (window.confirm(`Remove ${s.name}?`) && removeStaff(s.id)) logActivity(who, `removed staff ${s.name}`);
+                  onClick={async () => {
+                    if (!window.confirm(`Remove ${s.name}?`)) return;
+                    try {
+                      if (await removeStaff(s.id)) {
+                        logActivity(who, `removed staff ${s.name}`);
+                        showToast(`Removed ${s.name}`);
+                      }
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : "Could not remove staff member.");
+                    }
                   }}
                   className="text-sm text-mist underline-offset-4 hover:text-red-300 hover:underline"
                 >
