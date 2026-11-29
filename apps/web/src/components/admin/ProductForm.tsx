@@ -215,41 +215,87 @@ function Editor({ existing }: { existing?: Product }) {
     if (backendOn) {
       setSaving(true);
       try {
-        if (existing?.id) {
+        let productId = existing?.id;
+        // If we don't have an ID but have an existing slug, look it up on Medusa
+        if (!productId && existing?.slug) {
+          const lookup = await storeApi<{ products: Array<{ id: string; handle: string }> }>(
+            `/admin/products?handle=${encodeURIComponent(existing.slug)}`,
+            { auth: true }
+          ).catch(() => undefined);
+          productId = lookup?.products?.[0]?.id;
+        }
+
+        const metadata = {
+          note: product.note,
+          local_name: product.localName ?? null,
+          local_meaning: product.localMeaning ?? null,
+          sleeve: product.sleeve,
+          colour: product.colour,
+          colour_hex: product.colourHex ?? null,
+          includes_trousers: Boolean(product.includesTrousers),
+          badge: product.badge ?? null,
+          features: product.features,
+          preorder: Boolean(product.preorder?.open),
+          ready_by: product.preorder?.readyBy ?? null,
+          color_variants: product.colorVariants ?? null,
+          position: product.position ?? null,
+          image_kinds: product.images.map((img) => img.kind),
+          published: product.published !== false,
+        };
+
+        if (productId) {
+          // Update existing product on Medusa
           const body = {
             title: product.name,
             handle: product.slug,
             description: product.description,
+            status: product.published ? "published" : "draft",
             thumbnail: product.images[0]?.src,
             images: product.images.map((i) => ({ url: i.src })),
-            metadata: {
-              note: product.note,
-              local_name: product.localName ?? null,
-              local_meaning: product.localMeaning ?? null,
-              sleeve: product.sleeve,
-              colour: product.colour,
-              colour_hex: product.colourHex ?? null,
-              includes_trousers: Boolean(product.includesTrousers),
-              badge: product.badge ?? null,
-              features: product.features,
-              preorder: Boolean(product.preorder?.open),
-              ready_by: product.preorder?.readyBy ?? null,
-              color_variants: product.colorVariants ?? null,
-              position: product.position ?? null,
-            },
+            metadata,
           };
-          await storeApi(`/admin/products/${existing.id}`, { method: "POST", body, auth: true });
+          await storeApi(`/admin/products/${productId}`, { method: "POST", body, auth: true });
+        } else {
+          // Create new product on Medusa
+          const body = {
+            title: product.name,
+            handle: product.slug,
+            description: product.description,
+            status: product.published ? "published" : "draft",
+            thumbnail: product.images[0]?.src,
+            images: product.images.map((i) => ({ url: i.src })),
+            options: [{ title: "Size", values: ["L", "XL", "2XL", "3XL"] }],
+            variants: SIZES.map((size) => ({
+              title: size,
+              sku: `UM-${product.slug}-${size}`.toUpperCase(),
+              options: { Size: size },
+              prices: [{ amount: product.price ?? 300, currency_code: "ghs" }],
+            })),
+            sales_channels: [
+              { id: "sc_01M4TMP37T47S11X5P2CAZ0KQH" }, // Website
+              { id: "sc_01M4TMP37TQA3F8EEXHZ57NEB7" }, // Mobile app
+            ],
+            metadata,
+          };
+          const created = await storeApi<{ product: { id: string } }>("/admin/products", { method: "POST", body, auth: true });
+          if (created.product?.id) {
+            product.id = created.product.id;
+          }
         }
+
         // If we're displacing another product's position, update it too
         if (displaced?.id) {
           await storeApi(`/admin/products/${displaced.id}`, {
             method: "POST",
             body: { metadata: { position: displaced.position ?? null } },
             auth: true,
-          });
+          }).catch(() => undefined);
         }
       } catch (err) {
-        console.warn("Backend save notice:", err);
+        setSaving(false);
+        const msg = err instanceof Error ? err.message : "Failed to save to backend server.";
+        setError(`Backend error: ${msg}`);
+        return;
       }
       setSaving(false);
     }

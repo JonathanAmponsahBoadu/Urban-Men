@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { deleteProduct, patchProduct, restoreBaseProduct, useAllProducts, useBaseSlugs } from "@/components/CatalogueProvider";
+import { backendOn, storeApi } from "@/lib/api";
 import { downloadCsv, parseCsv } from "@/lib/csv";
 import { displayName, formatPrice, totalStock } from "@/lib/format";
 import { useStore } from "@/lib/storage";
@@ -29,6 +30,143 @@ export function ProductsAdmin() {
   const [bulkPrice, setBulkPrice] = useState("");
   const [bulkStock, setBulkStock] = useState("");
   const [pendingDelete, setPendingDelete] = useState<{ slug: string; name: string; isBase: boolean } | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+
+  const localPatchesCount = Object.keys(edits.patches).length;
+  const localAddedCount = edits.added.length;
+  const hasLocalEdits = localPatchesCount > 0 || localAddedCount > 0;
+
+  const syncAllToDatabase = async () => {
+    if (!backendOn) {
+      showToast("Backend is offline");
+      return;
+    }
+    setIsSyncing(true);
+    try {
+      let count = 0;
+      // 1. Sync patched products
+      for (const [slug] of Object.entries(edits.patches)) {
+        const prod = products.find((p) => p.slug === slug);
+        if (!prod) continue;
+        let id = prod.id;
+        if (!id) {
+          const lookup = await storeApi<{ products: Array<{ id: string }> }>(
+            `/admin/products?handle=${encodeURIComponent(slug)}`,
+            { auth: true }
+          ).catch(() => undefined);
+          id = lookup?.products?.[0]?.id;
+        }
+        if (id) {
+          await storeApi(`/admin/products/${id}`, {
+            method: "POST",
+            body: {
+              title: prod.name,
+              handle: prod.slug,
+              description: prod.description,
+              status: prod.published !== false ? "published" : "draft",
+              thumbnail: prod.images[0]?.src,
+              images: prod.images.map((img) => ({ url: img.src })),
+              metadata: {
+                note: prod.note,
+                local_name: prod.localName ?? null,
+                local_meaning: prod.localMeaning ?? null,
+                sleeve: prod.sleeve,
+                colour: prod.colour,
+                colour_hex: prod.colourHex ?? null,
+                includes_trousers: Boolean(prod.includesTrousers),
+                badge: prod.badge ?? null,
+                features: prod.features,
+                preorder: Boolean(prod.preorder?.open),
+                ready_by: prod.preorder?.readyBy ?? null,
+                color_variants: prod.colorVariants ?? null,
+                position: prod.position ?? null,
+                image_kinds: prod.images.map((img) => img.kind),
+                published: prod.published !== false,
+              },
+            },
+            auth: true,
+          });
+          count++;
+        }
+      }
+
+      // 2. Sync newly added products
+      for (const p of edits.added) {
+        let id = p.id;
+        if (!id) {
+          const lookup = await storeApi<{ products: Array<{ id: string }> }>(
+            `/admin/products?handle=${encodeURIComponent(p.slug)}`,
+            { auth: true }
+          ).catch(() => undefined);
+          id = lookup?.products?.[0]?.id;
+        }
+        const metadata = {
+          note: p.note,
+          local_name: p.localName ?? null,
+          local_meaning: p.localMeaning ?? null,
+          sleeve: p.sleeve,
+          colour: p.colour,
+          colour_hex: p.colourHex ?? null,
+          includes_trousers: Boolean(p.includesTrousers),
+          badge: p.badge ?? null,
+          features: p.features,
+          preorder: Boolean(p.preorder?.open),
+          ready_by: p.preorder?.readyBy ?? null,
+          color_variants: p.colorVariants ?? null,
+          position: p.position ?? null,
+          image_kinds: p.images.map((img) => img.kind),
+          published: p.published !== false,
+        };
+        if (id) {
+          await storeApi(`/admin/products/${id}`, {
+            method: "POST",
+            body: {
+              title: p.name,
+              handle: p.slug,
+              description: p.description,
+              status: p.published !== false ? "published" : "draft",
+              thumbnail: p.images[0]?.src,
+              images: p.images.map((img) => ({ url: img.src })),
+              metadata,
+            },
+            auth: true,
+          });
+        } else {
+          await storeApi(`/admin/products`, {
+            method: "POST",
+            body: {
+              title: p.name,
+              handle: p.slug,
+              description: p.description,
+              status: p.published !== false ? "published" : "draft",
+              thumbnail: p.images[0]?.src,
+              images: p.images.map((img) => ({ url: img.src })),
+              options: [{ title: "Size", values: ["L", "XL", "2XL", "3XL"] }],
+              variants: SIZES.map((size) => ({
+                title: size,
+                sku: `UM-${p.slug}-${size}`.toUpperCase(),
+                options: { Size: size },
+                prices: [{ amount: p.price ?? 300, currency_code: "ghs" }],
+              })),
+              sales_channels: [
+                { id: "sc_01M4TMP37T47S11X5P2CAZ0KQH" },
+                { id: "sc_01M4TMP37TQA3F8EEXHZ57NEB7" },
+              ],
+              metadata,
+            },
+            auth: true,
+          });
+        }
+        count++;
+      }
+
+      showToast(`Successfully synced ${count} product(s) & photos to the database!`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Sync failed");
+    } finally {
+      setIsSyncing(false);
+    }
+  };
 
   const toInt = (v: string) => Math.max(0, Math.floor(Number(v) || 0));
   const toMoney = (v: string) => Math.max(0, Math.round((Number(v) || 0) * 100) / 100);
@@ -43,6 +181,67 @@ export function ProductsAdmin() {
     pickedShown.forEach((p) => fn(p.slug, baseSlugs.has(p.slug)));
     logActivity(who, `${message} for ${pickedShown.length} product${pickedShown.length === 1 ? "" : "s"}`);
     showToast(`${message}: ${pickedShown.length} updated`);
+  };
+
+  const toggleLive = async (p: (typeof products)[number], isBase: boolean) => {
+    const nextLive = p.published === false;
+    patchProduct(p.slug, { published: nextLive }, isBase);
+    logActivity(who, `${nextLive ? "showed" : "hid"} ${p.name}`);
+    if (backendOn) {
+      try {
+        let id = p.id;
+        if (!id) {
+          const lookup = await storeApi<{ products: Array<{ id: string }> }>(
+            `/admin/products?handle=${encodeURIComponent(p.slug)}`,
+            { auth: true }
+          ).catch(() => undefined);
+          id = lookup?.products?.[0]?.id;
+        }
+        if (id) {
+          await storeApi(`/admin/products/${id}`, {
+            method: "POST",
+            body: {
+              status: nextLive ? "published" : "draft",
+              metadata: { published: nextLive },
+            },
+            auth: true,
+          });
+        }
+      } catch (err) {
+        console.error("Failed to sync visibility to backend:", err);
+      }
+    }
+  };
+
+  const setBulkVisibility = async (published: boolean) => {
+    const word = published ? "made visible" : "hid";
+    apply((s, b) => patchProduct(s, { published }, b), word);
+    if (backendOn) {
+      for (const p of pickedShown) {
+        try {
+          let id = p.id;
+          if (!id) {
+            const lookup = await storeApi<{ products: Array<{ id: string }> }>(
+              `/admin/products?handle=${encodeURIComponent(p.slug)}`,
+              { auth: true }
+            ).catch(() => undefined);
+            id = lookup?.products?.[0]?.id;
+          }
+          if (id) {
+            await storeApi(`/admin/products/${id}`, {
+              method: "POST",
+              body: {
+                status: published ? "published" : "draft",
+                metadata: { published },
+              },
+              auth: true,
+            });
+          }
+        } catch (err) {
+          console.error("Failed to sync bulk visibility to backend:", err);
+        }
+      }
+    }
   };
 
   const exportCsv = () =>
@@ -91,6 +290,28 @@ export function ProductsAdmin() {
       </div>
       <p className="mt-2 text-mist">Change a price or stock count and it updates on the shop straight away. Click a name to edit everything.</p>
 
+      {hasLocalEdits && (
+        <div className="mt-4 rounded-md border border-gold/40 bg-gold/10 p-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="font-semibold text-gold">Local browser changes &amp; uploaded photos detected</p>
+              <p className="mt-1 text-xs text-mist">
+                You have {localPatchesCount > 0 ? `${localPatchesCount} edited style(s)` : ""}{localPatchesCount > 0 && localAddedCount > 0 ? " and " : ""}{localAddedCount > 0 ? `${localAddedCount} custom style(s)` : ""} stored in this browser.
+                Click below to sync them all to the Railway database so they appear across all phones and devices.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={syncAllToDatabase}
+              disabled={isSyncing}
+              className="shrink-0 rounded-full bg-gold px-5 py-2.5 text-sm font-semibold text-navy transition-opacity hover:bg-gold-light disabled:opacity-50"
+            >
+              {isSyncing ? "Syncing to server…" : "Sync All to Database"}
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="mt-6 flex flex-wrap items-center gap-3">
         <label className="sr-only" htmlFor="prod-q">Search products</label>
         <input id="prod-q" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search…" className={`${input} max-w-xs py-2`} />
@@ -123,8 +344,8 @@ export function ProductsAdmin() {
               <button type="button" disabled={bulkStock === ""} className={btnOutline} onClick={() => { apply((s, b) => { const p = products.find((x) => x.slug === s)!; patchProduct(s, { stock: Object.fromEntries(SIZES.map((z) => [z, p.stock[z] + toInt(bulkStock)])) as typeof p.stock }, b); }, `added ${bulkStock} units per size`); setBulkStock(""); }}>Add</button>
             </span>
           </label>
-          <button type="button" className={btnOutline} onClick={() => apply((s, b) => patchProduct(s, { published: true }, b), "made visible")}>Show on shop</button>
-          <button type="button" className={btnOutline} onClick={() => apply((s, b) => patchProduct(s, { published: false }, b), "hid")}>Hide from shop</button>
+          <button type="button" className={btnOutline} onClick={() => setBulkVisibility(true)}>Show on shop</button>
+          <button type="button" className={btnOutline} onClick={() => setBulkVisibility(false)}>Hide from shop</button>
           <button type="button" className="text-sm text-mist underline-offset-4 hover:underline" onClick={() => setPicked([])}>Clear selection</button>
         </div>
       )}
@@ -200,7 +421,7 @@ export function ProductsAdmin() {
                 <div className="flex items-center gap-3 lg:flex-col lg:items-stretch" onClick={(e) => e.stopPropagation()}>
                   <button
                     type="button"
-                    onClick={() => { patchProduct(p.slug, { published: !live }, isBase); logActivity(who, `${live ? "hid" : "showed"} ${p.name}`); }}
+                    onClick={() => toggleLive(p, isBase)}
                     aria-pressed={live}
                     className={`rounded-full px-4 py-2 text-sm font-semibold ${live ? "bg-emerald-400/15 text-emerald-700 dark:text-emerald-300" : "bg-white/10 text-mist"}`}
                   >
@@ -247,11 +468,31 @@ export function ProductsAdmin() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  deleteProduct(pendingDelete.slug, pendingDelete.isBase);
-                  logActivity(who, `deleted ${pendingDelete.name}`);
-                  showToast("Product deleted");
+                onClick={async () => {
+                  const target = pendingDelete;
                   setPendingDelete(null);
+                  if (backendOn) {
+                    try {
+                      const prod = products.find((p) => p.slug === target.slug);
+                      let id = prod?.id;
+                      if (!id) {
+                        const lookup = await storeApi<{ products: Array<{ id: string }> }>(
+                          `/admin/products?handle=${encodeURIComponent(target.slug)}`,
+                          { auth: true }
+                        ).catch(() => undefined);
+                        id = lookup?.products?.[0]?.id;
+                      }
+                      if (id) {
+                        await storeApi(`/admin/products/${id}`, { method: "DELETE", auth: true });
+                      }
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : "Could not delete from backend");
+                      return;
+                    }
+                  }
+                  deleteProduct(target.slug, target.isBase);
+                  logActivity(who, `deleted ${target.name}`);
+                  showToast("Product deleted");
                 }}
                 className="rounded-full bg-red-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500"
               >

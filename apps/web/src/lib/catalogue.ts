@@ -55,6 +55,7 @@ type ApiProduct = {
   title: string;
   subtitle?: string | null;
   handle: string;
+  status?: string | null;
   description?: string | null;
   thumbnail?: string | null;
   images?: { url: string }[];
@@ -63,7 +64,7 @@ type ApiProduct = {
 };
 
 const FIELDS = [
-  "id", "title", "subtitle", "handle", "description", "thumbnail", "metadata", "*images",
+  "id", "title", "subtitle", "handle", "status", "description", "thumbnail", "metadata", "*images",
   "*variants", "+variants.inventory_quantity", "*variants.calculated_price", "*variants.options",
 ].join(",");
 
@@ -129,6 +130,7 @@ function fromApi(p: ApiProduct): Product {
     position: typeof m.position === "number" ? m.position : undefined,
     colorVariants: Array.isArray(m.color_variants) ? (m.color_variants as ColorVariant[]) : undefined,
     preorder: preorder ? { open: true, readyBy: str(m.ready_by) } : undefined,
+    published: p.status ? p.status === "published" : m.published !== false,
     images: images.length ? images : [{ src: "/brand/logo-monogram-white.png", alt: p.title, kind: "flat" }],
   };
 }
