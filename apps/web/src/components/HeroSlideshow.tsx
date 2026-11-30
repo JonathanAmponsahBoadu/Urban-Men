@@ -46,7 +46,7 @@ export function HeroSlideshow({ slides }: { slides: Slide[] }) {
           src={slide.image}
           alt={slide.alt}
           fill
-          preload={i === 0}
+          priority={i === 0}
           sizes="(min-width: 768px) 45vw, 90vw"
           aria-hidden={i !== active}
           className={`object-cover transition-opacity duration-1000 ${

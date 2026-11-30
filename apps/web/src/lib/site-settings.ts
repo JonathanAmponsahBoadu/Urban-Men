@@ -22,7 +22,7 @@ export const defaultSettings: SiteSettings = {
   address: "",
   hours: "",
   returnWindowDays: 7,
-  heroSlugs: ["deep-pink-kente-shirt", "white-adinkra-shirt", "emerald-green-accent-shirt", "cream-luxe-shirt"],
+  heroSlugs: ["stylish-african-print", "african-print", "two-striped-shirt", "slash"],
   policiesDraft: true,
   preorderDepositPercent: 50,
   lowStockThreshold: 3,
