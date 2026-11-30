@@ -12,7 +12,8 @@ export function AnnouncementBar() {
   const s = useSiteSettings();
   const dismissed = useStore(dismissedStore);
   const hydrated = useHydrated();
-  if (!hydrated || !s.announcementEnabled || !s.announcementText.trim() || dismissed === s.announcementText) return null;
+  const announcementText = (s?.announcementText ?? "").trim();
+  if (!hydrated || !s?.announcementEnabled || !announcementText || dismissed === announcementText) return null;
 
   const text = <span>{s.announcementText}</span>;
   return (

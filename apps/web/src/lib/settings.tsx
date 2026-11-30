@@ -15,7 +15,7 @@ export function SiteSettingsProvider({ initial, children }: { initial: SiteSetti
   const cachedOverrides = useStore(settingsStore);
   const [remoteSettings, setRemoteSettings] = useState<SiteSettings>(initial);
   const settings = useMemo(
-    () => backendOn ? remoteSettings : { ...defaultSettings, ...cachedOverrides },
+    () => ({ ...defaultSettings, ...(backendOn ? remoteSettings : cachedOverrides) }),
     [remoteSettings, cachedOverrides],
   );
 
