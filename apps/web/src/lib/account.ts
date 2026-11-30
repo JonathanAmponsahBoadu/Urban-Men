@@ -4,7 +4,7 @@
 // Shoppers never have to sign in to buy. The backend knows who the customer is; this device keeps a local
 // copy of the profile (plus saved addresses, MoMo numbers and measurements, which are still stored on this device).
 import { ApiError, backendOn, storeApi } from "@/lib/api";
-import { clearToken, getToken, readJwt, setToken } from "@/lib/session";
+import { clearAdminToken, clearToken, getAdminToken, getToken, readJwt, setAdminToken, setToken } from "@/lib/session";
 import { INVITED_ADMINS, isRootEmail } from "@/lib/adminAuth";
 import { ensureInvitedAdmins, sendMessage, sessionStore, signInAnyAdmin, signInStaffOAuth, staffStore, usersStore } from "@/lib/stores";
 import type { User } from "@/lib/types";
@@ -13,6 +13,7 @@ type Customer = { id: string; email: string; first_name?: string | null; last_na
 type Result = { ok: true; created?: boolean } | { ok: false; error: string };
 
 const NEXT_KEY = "um.signin.next";
+const ACTOR_KEY = "um.signin.actor";
 
 /** Accounts are kept on the server when the backend is connected; otherwise the preview accounts in this browser are used. */
 export const accountsOnServer = backendOn;
@@ -28,14 +29,14 @@ function adopt(customer: Customer, provider?: "google"): { created: boolean } {
   const existing = usersStore.getSnapshot().find((u) => u.id === customer.id || u.email.toLowerCase() === customer.email.toLowerCase());
   const name = [customer.first_name, customer.last_name].filter(Boolean).join(" ").trim() || customer.email.split("@")[0];
   const email = customer.email.toLowerCase();
-  const isStaff = staffEmail(email);
+  const isStaff = staffEmail(email) && (!backendOn || Boolean(getAdminToken()));
   const user: User = {
     ...existing,
     id: customer.id,
     name,
     email,
     phone: customer.phone ?? existing?.phone,
-    role: isStaff ? "admin" : (existing?.role ?? "shopper"),
+    role: isStaff ? "admin" : "shopper",
     staffRole: isStaff ? (isRootEmail(email) ? "owner" : "admin") : undefined,
     provider: provider ?? existing?.provider,
     createdAt: existing?.createdAt ?? customer.created_at ?? new Date().toISOString(),
@@ -120,11 +121,13 @@ export async function loginAccount(emailRaw: string, password: string): Promise<
 
 /** Step 1 of Google sign-in: ask the backend for Google's consent-screen address and go there. */
 export async function startGoogle(next: string): Promise<Result> {
+  const actor = next.startsWith("/admin") ? "user" : "customer";
   try {
-    const res = await storeApi<{ location?: string }>("/auth/customer/google", { method: "POST", body: {} });
+    const res = await storeApi<{ location?: string }>(`/auth/${actor}/google`, { method: "POST", body: {} });
     if (!res.location) return { ok: false, error: "Google sign-in is not switched on yet." };
     try {
       window.sessionStorage.setItem(NEXT_KEY, next);
+      window.sessionStorage.setItem(ACTOR_KEY, actor);
     } catch {
       /* the customer lands on their account page instead */
     }
@@ -142,15 +145,66 @@ export function takeNext(email?: string): string {
     window.sessionStorage.removeItem(NEXT_KEY);
     const resolved = next && next.startsWith("/") && !next.startsWith("//") ? next : undefined;
     if (resolved && resolved !== "/account" && resolved !== "/account/settings") return resolved;
-    if (email && staffEmail(email.toLowerCase())) return "/admin";
+    if (email && staffEmail(email.toLowerCase()) && (!backendOn || Boolean(getAdminToken()))) return "/admin";
     return resolved ?? "/account";
   } catch {
-    return email && staffEmail(email.toLowerCase()) ? "/admin" : "/account";
+    return email && staffEmail(email.toLowerCase()) && (!backendOn || Boolean(getAdminToken())) ? "/admin" : "/account";
   }
 }
 
 /** Step 2 of Google sign-in, on /auth/google/callback: Google sent the customer back with ?code and ?state. */
 export async function finishGoogle(search: string): Promise<Result> {
+  let actor: "user" | "customer" = "customer";
+  try {
+    actor = window.sessionStorage.getItem(ACTOR_KEY) === "user" ? "user" : "customer";
+    window.sessionStorage.removeItem(ACTOR_KEY);
+  } catch {
+    actor = "customer";
+  }
+
+  const exchangeForAdminToken = async (oauthToken: string): Promise<boolean> => {
+    try {
+      const exchanged = await storeApi<{ token: string | null; user: { email?: string } | null }>(
+        "/auth/user/google-exchange",
+        { method: "POST", token: oauthToken },
+      );
+      if (exchanged.token && exchanged.user?.email) {
+        setAdminToken(exchanged.token);
+        signInStaffOAuth(exchanged.user.email);
+        return true;
+      }
+    } catch {
+      /* not a staff user or backend route not deployed yet */
+    }
+    return false;
+  };
+
+  if (actor === "user") {
+    try {
+      let { token } = await storeApi<{ token: string }>(`/auth/user/google/callback${search}`, { method: "POST", body: {} });
+      const claims = readJwt(token);
+      if (!claims.actor_id) {
+        const ok = await exchangeForAdminToken(token);
+        if (!ok) {
+          clearAdminToken();
+          return { ok: false, error: "This Google account is not registered as a staff member." };
+        }
+        return { ok: true, created: false };
+      }
+      setAdminToken(token);
+      const { user } = await storeApi<{ user?: { email?: string } }>("/admin/users/me", { token });
+      const email = user?.email?.toLowerCase() ?? "";
+      if (!email || !signInStaffOAuth(email)) {
+        clearAdminToken();
+        return { ok: false, error: "This Google account is not registered as a staff member." };
+      }
+      return { ok: true, created: false };
+    } catch (e) {
+      clearAdminToken();
+      return fail(e, "Admin Google sign-in did not finish. Please sign in with your admin email and password.");
+    }
+  }
+
   try {
     let { token } = await storeApi<{ token: string }>(`/auth/customer/google/callback${search}`, { method: "POST", body: {} });
     const claims = readJwt(token);
@@ -166,9 +220,8 @@ export async function finishGoogle(search: string): Promise<Result> {
     }
     setToken(token);
     const { customer } = await storeApi<{ customer: Customer }>("/store/customers/me", { auth: true });
-    const email = customer.email.toLowerCase();
-    if (staffEmail(email)) {
-      signInStaffOAuth(email);
+    if (staffEmail(customer.email)) {
+      await exchangeForAdminToken(token);
     }
     return { ok: true, created: adopt(customer, "google").created };
   } catch (e) {

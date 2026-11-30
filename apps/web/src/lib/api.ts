@@ -1,6 +1,6 @@
 // Talks to the Medusa store API. The site stays fully usable without it: when the two environment variables
 // below are not set, everything runs on the built-in demo data (see lib/catalogue.ts and lib/stores.ts).
-import { clearToken, getToken } from "@/lib/session";
+import { clearAdminToken, clearToken, getAdminToken, getToken } from "@/lib/session";
 
 export const API_URL = process.env.NEXT_PUBLIC_MEDUSA_BACKEND_URL?.replace(/\/$/, "") ?? "";
 const PUBLISHABLE_KEY = process.env.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY ?? "";
@@ -27,8 +27,9 @@ type Options = {
 
 /** Calls the backend (`/store/...`, `/auth/...`, `/admin/...`) and returns the JSON. Throws ApiError with a readable message. */
 export async function storeApi<T>(path: string, { method = "GET", body, revalidate, auth, token }: Options = {}): Promise<T> {
-  const bearer = token ?? (auth ? getToken() : null);
-  if (path.startsWith("/admin") && auth && !bearer) {
+  const isAdminPath = path.startsWith("/admin");
+  const bearer = token ?? (auth ? (isAdminPath ? getAdminToken() : getToken()) : null);
+  if (isAdminPath && auth && !bearer) {
     throw new ApiError("Admin sign-in is required to save this change.", 401);
   }
 
@@ -50,7 +51,8 @@ export async function storeApi<T>(path: string, { method = "GET", body, revalida
 
   const json = (await res.json().catch(() => undefined)) as (T & { message?: string }) | undefined;
   if (res.status === 401 && auth && bearer) {
-    clearToken(); // the sign-in expired: the next request goes out as a guest
+    if (isAdminPath) clearAdminToken();
+    else clearToken();
     throw new ApiError("Your sign-in has expired. Please sign in again.", 401);
   }
   if (!res.ok || !json) throw new ApiError(json?.message ?? `The shop server returned an error (${res.status}).`, res.status);

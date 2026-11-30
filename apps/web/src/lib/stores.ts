@@ -7,7 +7,7 @@ import type { Product } from "@/data/products";
 import { hashPassword, INVITED_ADMINS, isRootEmail, rootEmail, rootStore, verifyRoot } from "@/lib/adminAuth";
 import { adminNotify, notificationsStore, type AdminNotification } from "@/lib/notifications";
 import { createStore, uid, useStore } from "@/lib/storage";
-import { clearToken, getToken, setToken } from "@/lib/session";
+import { clearAdminToken, clearToken, getAdminToken, setAdminToken, setToken } from "@/lib/session";
 import { API_URL, backendOn, storeApi } from "@/lib/api";
 import type {
   CartItem,
@@ -220,6 +220,7 @@ export function signInWithGoogle(input: { email: string; name?: string }): { ok:
 
 export function signOut() {
   clearToken();
+  clearAdminToken();
   sessionStore.set(null);
 }
 
@@ -533,7 +534,7 @@ export function setReturnStatus(id: string, status: ReturnStatus) {
   if (!r || r.status === status) return;
   returnsStore.update((list) => {
     const next = list.map((x) => (x.id === id ? { ...x, status } : x));
-    if (backendOn && getToken()) {
+    if (backendOn && getAdminToken()) {
       void storeApi("/admin/storefront-data/returns", { method: "POST", body: { items: next }, auth: true }).catch(() => {});
     }
     return next;
@@ -558,7 +559,7 @@ export function trackRecentlyViewed(slug: string) {
 export function logActivity(who: string, action: string) {
   const entry: ActivityEntry = { id: uid("act"), at: new Date().toISOString(), who, action };
   activityStore.update((list) => [entry, ...list].slice(0, 200));
-  if (backendOn && getToken()) {
+  if (backendOn && getAdminToken()) {
     void storeApi("/admin/storefront-data/activity", { method: "POST", body: { append: entry }, auth: true }).catch(() => {});
   }
 }
@@ -661,7 +662,7 @@ export async function setStaffRole(id: string, role: StaffRole): Promise<boolean
 
 /** Hydrates all shared admin operational stores from the Medusa backend. */
 export async function hydrateAdminStores(): Promise<void> {
-  if (!backendOn || !getToken()) return;
+  if (!backendOn || !getAdminToken()) return;
 
   const [staffRes, activityRes, subscribersRes, contactRes, notifyRes, returnsRes, stocklogRes, feedRes] =
     await Promise.allSettled([
@@ -770,7 +771,7 @@ export async function signInAnyAdmin(email: string, password: string): Promise<{
         });
         const authJson = (await authRes.json().catch(() => undefined)) as { token?: string } | undefined;
         if (authRes.ok && authJson?.token) {
-          setToken(authJson.token);
+          setAdminToken(authJson.token);
           signInRoot(normalised);
           return { ok: true };
         }
@@ -799,7 +800,7 @@ export async function signInAnyAdmin(email: string, password: string): Promise<{
 
       if (authRes.ok && authJson?.token) {
         const jwt = authJson.token;
-        setToken(jwt);
+        setAdminToken(jwt);
 
         // Fetch the user's details to set the correct staffRole
         let staffRole: import("@/lib/types").StaffRole = "support";

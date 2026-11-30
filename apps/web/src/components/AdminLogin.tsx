@@ -3,6 +3,9 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { GoogleButton } from "@/components/GoogleButton";
+import { backendOn } from "@/lib/api";
+import { getAdminToken } from "@/lib/session";
 import { useHydrated } from "@/lib/storage";
 import { signInAnyAdmin, signOut, useCurrentUser } from "@/lib/stores";
 import { btnGhost, btnPrimary, input, label } from "@/lib/ui";
@@ -19,11 +22,13 @@ export function AdminLogin() {
   const user = useCurrentUser();
   const [error, setError] = useState("");
 
+  const hasAdminSession = hydrated && user?.role === "admin" && (!backendOn || Boolean(getAdminToken()));
+
   useEffect(() => {
-    if (hydrated && user?.role === "admin") {
+    if (hasAdminSession) {
       window.location.href = next;
     }
-  }, [hydrated, user, next]);
+  }, [hasAdminSession, next]);
 
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -39,7 +44,7 @@ export function AdminLogin() {
       <h1 className="mt-3 font-display text-4xl">Admin sign-in</h1>
       <p className="mt-3 text-mist">Sign in to manage products, stock, orders and style requests.</p>
 
-      {hydrated && user?.role === "admin" ? (
+      {hasAdminSession ? (
         <div className="mt-8 rounded-sm border border-gold/40 bg-navy-soft p-6">
           <p>You are signed in as <span className="font-semibold">{user.email}</span>.</p>
           <div className="mt-5 flex flex-wrap gap-3">
@@ -59,6 +64,10 @@ export function AdminLogin() {
           </div>
           {error && <p role="alert" className="rounded-md bg-red-400/10 px-4 py-3 text-sm text-red-800 dark:text-red-200">{error}</p>}
           <button type="submit" className={`${btnPrimary} w-full`}>Sign in</button>
+          <div className="relative py-2 text-center text-xs uppercase tracking-[0.25em] text-mist">
+            <span className="bg-navy px-3">or</span>
+          </div>
+          <GoogleButton next={next} onDone={() => { window.location.href = next; }} />
           <p className="text-center text-sm text-mist">
             <Link href="/forgot-password" className="text-gold underline-offset-4 hover:underline">Forgot your password?</Link>
           </p>

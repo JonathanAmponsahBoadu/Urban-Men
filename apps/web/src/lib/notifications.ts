@@ -5,7 +5,7 @@
 // PREVIEW: the feed works now (events from this browser). Sending real emails to the administrators, and push
 // notifications to the app, is done by the backend (see apps/backend/ARCHITECTURE.md): the same events fire there.
 import { backendOn, storeApi } from "@/lib/api";
-import { getToken } from "@/lib/session";
+import { getAdminToken } from "@/lib/session";
 import { createStore, useStore } from "@/lib/storage";
 import type { Permission } from "@/lib/permissions";
 
@@ -56,7 +56,7 @@ export function adminNotify(kind: NotificationKind, title: string, body: string,
     read: false,
   };
   notificationsStore.update((list) => [item, ...list].slice(0, 200));
-  if (backendOn && getToken()) {
+  if (backendOn && getAdminToken()) {
     void storeApi("/admin/storefront-data/adminfeed", { method: "POST", body: { append: item }, auth: true }).catch(() => {});
   }
 }
@@ -64,7 +64,7 @@ export function adminNotify(kind: NotificationKind, title: string, body: string,
 export const markAllRead = () => {
   notificationsStore.update((list) => {
     const next = list.map((n) => ({ ...n, read: true }));
-    if (backendOn && getToken()) {
+    if (backendOn && getAdminToken()) {
       void storeApi("/admin/storefront-data/adminfeed", { method: "POST", body: { items: next }, auth: true }).catch(() => {});
     }
     return next;
@@ -73,7 +73,7 @@ export const markAllRead = () => {
 export const markRead = (id: string) => {
   notificationsStore.update((list) => {
     const next = list.map((n) => (n.id === id ? { ...n, read: true } : n));
-    if (backendOn && getToken()) {
+    if (backendOn && getAdminToken()) {
       void storeApi("/admin/storefront-data/adminfeed", { method: "POST", body: { items: next }, auth: true }).catch(() => {});
     }
     return next;
@@ -81,7 +81,7 @@ export const markRead = (id: string) => {
 };
 export const clearNotifications = () => {
   notificationsStore.set([]);
-  if (backendOn && getToken()) {
+  if (backendOn && getAdminToken()) {
     void storeApi("/admin/storefront-data/adminfeed", { method: "POST", body: { items: [] }, auth: true }).catch(() => {});
   }
 };

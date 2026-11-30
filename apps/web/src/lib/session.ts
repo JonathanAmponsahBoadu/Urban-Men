@@ -1,6 +1,7 @@
 // The sign-in token the shop backend gives a customer. Kept in this browser only (localStorage),
 // and sent as "Authorization: Bearer ..." on requests made for a signed-in customer.
 const KEY = "um.token";
+const ADMIN_KEY = "um.admin.token";
 
 export function getToken(): string | null {
   try {
@@ -21,6 +22,30 @@ export function setToken(token: string) {
 export function clearToken() {
   try {
     window.localStorage.removeItem(KEY);
+  } catch {
+    /* nothing to clear */
+  }
+}
+
+export function getAdminToken(): string | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage.getItem(ADMIN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAdminToken(token: string) {
+  try {
+    window.localStorage.setItem(ADMIN_KEY, token);
+  } catch {
+    /* private mode */
+  }
+}
+
+export function clearAdminToken() {
+  try {
+    window.localStorage.removeItem(ADMIN_KEY);
   } catch {
     /* nothing to clear */
   }
