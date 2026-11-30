@@ -46,14 +46,20 @@ type StorefrontDataRecord = {
   value: unknown;
 };
 
+type StorefrontDataService = {
+  listStorefrontData(filters?: Record<string, unknown>): Promise<StorefrontDataRecord[]>;
+  createStorefrontData(data: { key: string; value: Record<string, unknown> }): Promise<StorefrontDataRecord>;
+  updateStorefrontData(data: { id: string; value: Record<string, unknown> }): Promise<StorefrontDataRecord>;
+};
+
 export async function readStorefrontData<T = unknown>(
   container: MedusaContainer,
   key: StorefrontDataKey,
   fallback: T,
 ): Promise<T> {
   await ensureTable(container);
-  const service = container.resolve(STOREFRONT_DATA_MODULE) as StorefrontDataModuleService;
-  const records = (await service.listStorefrontDatas({ key })) as StorefrontDataRecord[];
+  const service = container.resolve(STOREFRONT_DATA_MODULE) as unknown as StorefrontDataService;
+  const records = await service.listStorefrontData({ key });
   return (records[0]?.value as T | undefined) ?? fallback;
 }
 
@@ -63,13 +69,13 @@ export async function writeStorefrontData<T = unknown>(
   value: T,
 ): Promise<T> {
   await ensureTable(container);
-  const service = container.resolve(STOREFRONT_DATA_MODULE) as StorefrontDataModuleService;
-  const records = (await service.listStorefrontDatas({ key })) as StorefrontDataRecord[];
+  const service = container.resolve(STOREFRONT_DATA_MODULE) as unknown as StorefrontDataService;
+  const records = await service.listStorefrontData({ key });
   const existing = records[0];
   if (existing) {
-    await service.updateStorefrontDatas([{ id: existing.id, value: value as Record<string, unknown> }]);
+    await service.updateStorefrontData({ id: existing.id, value: value as Record<string, unknown> });
   } else {
-    await service.createStorefrontDatas([{ key, value: value as Record<string, unknown> }]);
+    await service.createStorefrontData({ key, value: value as Record<string, unknown> });
   }
   return value;
 }
