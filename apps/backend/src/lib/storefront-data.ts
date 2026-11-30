@@ -1,6 +1,33 @@
 import type { MedusaContainer } from "@medusajs/framework/types";
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
 import { STOREFRONT_DATA_MODULE } from "../modules/storefront-data";
 import type StorefrontDataModuleService from "../modules/storefront-data/service";
+
+let tableReady = false;
+async function ensureTable(container: MedusaContainer) {
+  if (tableReady) return;
+  try {
+    const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION) as {
+      raw: (sql: string) => Promise<unknown>;
+    };
+    await pg.raw(`
+      CREATE TABLE IF NOT EXISTS "storefront_data" (
+        "id" text NOT NULL,
+        "key" text NOT NULL,
+        "value" jsonb NOT NULL,
+        "created_at" timestamptz NOT NULL DEFAULT now(),
+        "updated_at" timestamptz NOT NULL DEFAULT now(),
+        "deleted_at" timestamptz NULL,
+        CONSTRAINT "storefront_data_pkey" PRIMARY KEY ("id")
+      );
+    `);
+    await pg.raw(`CREATE INDEX IF NOT EXISTS "IDX_storefront_data_deleted_at" ON "storefront_data" ("deleted_at") WHERE deleted_at IS NULL;`);
+    await pg.raw(`CREATE UNIQUE INDEX IF NOT EXISTS "IDX_storefront_data_key_unique" ON "storefront_data" ("key") WHERE deleted_at IS NULL;`);
+    tableReady = true;
+  } catch {
+    // Let the service call surface any real DB error
+  }
+}
 
 export type StorefrontDataKey =
   | "settings"
@@ -24,6 +51,7 @@ export async function readStorefrontData<T = unknown>(
   key: StorefrontDataKey,
   fallback: T,
 ): Promise<T> {
+  await ensureTable(container);
   const service = container.resolve(STOREFRONT_DATA_MODULE) as StorefrontDataModuleService;
   const records = (await service.listStorefrontDatas({ key })) as StorefrontDataRecord[];
   return (records[0]?.value as T | undefined) ?? fallback;
@@ -34,6 +62,7 @@ export async function writeStorefrontData<T = unknown>(
   key: StorefrontDataKey,
   value: T,
 ): Promise<T> {
+  await ensureTable(container);
   const service = container.resolve(STOREFRONT_DATA_MODULE) as StorefrontDataModuleService;
   const records = (await service.listStorefrontDatas({ key })) as StorefrontDataRecord[];
   const existing = records[0];

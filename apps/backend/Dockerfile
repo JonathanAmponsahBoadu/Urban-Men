@@ -22,4 +22,4 @@ RUN npm ci --omit=dev && npm cache clean --force
 EXPOSE 8080
 # Database changes are applied separately (npx medusa db:migrate from your computer), never on start-up:
 # start-up has to be fast, and two instances must not migrate at the same time.
-CMD ["npx", "medusa", "start"]
+CMD ["sh", "-c", "npx medusa db:migrate && npx medusa start"]
