@@ -38,7 +38,7 @@ export function SiteSettingsProvider({ initial, children }: { initial: SiteSetti
       const { settings: current } = await storeApi<{ settings: SiteSettings }>("/admin/storefront-data/settings", { auth: true });
       const { settings: saved } = await storeApi<{ settings: SiteSettings }>("/admin/storefront-data/settings", {
         method: "POST",
-        body: { ...current, ...patch },
+        body: { ...defaultSettings, ...current, ...patch },
         auth: true,
       });
       setRemoteSettings(saved);
