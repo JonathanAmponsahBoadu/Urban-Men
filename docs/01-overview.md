@@ -32,6 +32,7 @@ One switch: the two variables `NEXT_PUBLIC_MEDUSA_BACKEND_URL` and `NEXT_PUBLIC_
 - **Both set**: products, prices and live stock come from the backend; checkout creates a real order on the backend.
 - **Either empty**: the site runs on its built-in demo data and the browser's storage, exactly like the first prototype.
   The live site at https://urban-men.vercel.app/ is in this mode until the backend is deployed.
+  Product edits made in the website admin are saved only in that browser's localStorage; they are not shared with other devices.
 - **Set but the backend is down**: the product pages fall back to the built-in list; checkout shows a clear error instead of pretending to work.
 
 Code: [`apps/web/src/lib/api.ts`](../apps/web/src/lib/api.ts) (client), [`catalogue.ts`](../apps/web/src/lib/catalogue.ts) (products),

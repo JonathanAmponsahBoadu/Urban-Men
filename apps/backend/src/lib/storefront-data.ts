@@ -67,9 +67,9 @@ export async function writeStorefrontData<T = unknown>(
   const records = (await service.listStorefrontDatas({ key })) as StorefrontDataRecord[];
   const existing = records[0];
   if (existing) {
-    await service.updateStorefrontDatas({ id: existing.id, value: value as Record<string, unknown> });
+    await service.updateStorefrontDatas([{ id: existing.id, value: value as Record<string, unknown> }]);
   } else {
-    await service.createStorefrontDatas({ key, value: value as Record<string, unknown> });
+    await service.createStorefrontDatas([{ key, value: value as Record<string, unknown> }]);
   }
   return value;
 }

@@ -18,10 +18,26 @@ export function SettingsAdmin() {
   const [d, setD] = useState<SiteSettings>(current);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [slideNotice, setSlideNotice] = useState("");
   const set = <K extends keyof SiteSettings>(k: K, v: SiteSettings[K]) => setD((cur) => ({ ...cur, [k]: v }));
 
-  const toggleSlide = (slug: string) =>
-    set("heroSlugs", d.heroSlugs.includes(slug) ? d.heroSlugs.filter((s) => s !== slug) : d.heroSlugs.length >= MAX_SLIDES ? d.heroSlugs : [...d.heroSlugs, slug]);
+  const toggleSlide = (slug: string) => {
+    setSlideNotice("");
+    if (d.heroSlugs.includes(slug)) {
+      set("heroSlugs", d.heroSlugs.filter((s) => s !== slug));
+    } else {
+      if (d.heroSlugs.length >= MAX_SLIDES) {
+        setSlideNotice(`The slideshow can hold at most ${MAX_SLIDES} shirts. Remove one first before adding another.`);
+        return;
+      }
+      set("heroSlugs", [...d.heroSlugs, slug]);
+    }
+  };
+
+  const removeSlide = (slug: string) => {
+    setSlideNotice("");
+    set("heroSlugs", d.heroSlugs.filter((s) => s !== slug));
+  };
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,8 +77,54 @@ export function SettingsAdmin() {
       </fieldset>
 
       <fieldset className={`${card} p-5`}>
-        <legend className="px-2 text-xs uppercase tracking-[0.3em] text-gold">Homepage slideshow</legend>
-        <p className="text-sm text-mist">Choose up to {MAX_SLIDES} shirts. They show in the order you pick them ({d.heroSlugs.length} chosen).</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <legend className="px-2 text-xs uppercase tracking-[0.3em] text-gold">Homepage slideshow</legend>
+          {d.heroSlugs.length > 0 && (
+            <button
+              type="button"
+              onClick={() => { set("heroSlugs", []); setSlideNotice(""); }}
+              className="text-xs text-mist hover:text-white underline"
+            >
+              Clear slideshow
+            </button>
+          )}
+        </div>
+        <p className="text-sm text-mist">
+          Choose up to {MAX_SLIDES} shirts. They show on the homepage in the order chosen ({d.heroSlugs.length}/{MAX_SLIDES} selected).
+        </p>
+
+        {slideNotice && (
+          <p role="alert" className="mt-3 rounded bg-amber-400/10 px-3 py-2 text-xs font-medium text-amber-300">
+            {slideNotice}
+          </p>
+        )}
+
+        {d.heroSlugs.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md bg-white/5 p-3">
+            <span className="text-xs font-semibold text-mist uppercase tracking-wider">Active slides:</span>
+            {d.heroSlugs.map((slug, idx) => {
+              const matched = shirts.find((s) => s.slug === slug);
+              return (
+                <span
+                  key={slug}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-gold/15 px-3 py-1 text-xs font-medium text-gold ring-1 ring-gold/30"
+                >
+                  <span>{idx + 1}. {matched?.name ?? slug}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeSlide(slug)}
+                    className="ml-1 rounded-full px-1 text-gold/80 hover:bg-gold/20 hover:text-white"
+                    title={`Remove ${matched?.name ?? slug} from slideshow`}
+                    aria-label={`Remove ${matched?.name ?? slug} from slideshow`}
+                  >
+                    ✕
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+        )}
+
         <ul className="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-5 lg:grid-cols-6">
           {shirts.map((p) => {
             const idx = d.heroSlugs.indexOf(p.slug);

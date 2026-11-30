@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { backendOn, storeApi } from "@/lib/api";
+import { ApiError, backendOn, storeApi } from "@/lib/api";
 import { createStore, useStore } from "@/lib/storage";
 import { defaultSettings, type SiteSettings } from "@/lib/site-settings";
 
@@ -35,19 +35,40 @@ export function SiteSettingsProvider({ initial, children }: { initial: SiteSetti
 
   const save = useCallback(async (patch: Partial<SiteSettings>) => {
     if (backendOn) {
-      const { settings: current } = await storeApi<{ settings: SiteSettings }>("/admin/storefront-data/settings", { auth: true });
-      const { settings: saved } = await storeApi<{ settings: SiteSettings }>("/admin/storefront-data/settings", {
-        method: "POST",
-        body: { ...defaultSettings, ...current, ...patch },
-        auth: true,
-      });
-      setRemoteSettings(saved);
-      void fetch("/api/revalidate", { method: "POST" }).catch(() => {});
-      return;
+      try {
+        let current: SiteSettings = defaultSettings;
+        try {
+          const res = await storeApi<{ settings: SiteSettings }>("/admin/storefront-data/settings", { auth: true });
+          if (res?.settings) current = res.settings;
+        } catch {
+          current = remoteSettings ?? defaultSettings;
+        }
+        const { settings: saved } = await storeApi<{ settings: SiteSettings }>("/admin/storefront-data/settings", {
+          method: "POST",
+          body: { ...defaultSettings, ...current, ...patch },
+          auth: true,
+        });
+        setRemoteSettings(saved);
+        void fetch("/api/revalidate", { method: "POST" }).catch(() => {});
+        return;
+      } catch (err: unknown) {
+        if (err instanceof ApiError) {
+          if (err.status === 400) {
+            throw new Error("Could not save settings. Please ensure the homepage slideshow has at most 6 items.");
+          }
+          if (err.status === 401 || err.status === 403) {
+            throw new Error("Admin sign-in is required to save storefront settings.");
+          }
+          if (err.status >= 500) {
+            throw new Error("The backend server encountered an error while saving settings. Please try again.");
+          }
+        }
+        throw err;
+      }
     }
     const next = { ...settings, ...patch };
     if (!settingsStore.set(next)) throw new Error("Could not save settings in this browser.");
-  }, [settings]);
+  }, [settings, remoteSettings]);
 
   return <SettingsContext.Provider value={{ settings, save }}>{children}</SettingsContext.Provider>;
 }

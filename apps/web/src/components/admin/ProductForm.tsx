@@ -326,14 +326,23 @@ function Editor({ existing }: { existing?: Product }) {
     const baseHeroSlugs = existing?.slug
       ? heroSlugs.map((s) => (s === existing.slug ? slug : s))
       : heroSlugs;
-    const nextSlugs = inSlideshow
-      ? [...baseHeroSlugs.filter((s) => s !== slug), slug].slice(0, 6)
-      : baseHeroSlugs.filter((s) => s !== slug);
+    const filteredSlugs = baseHeroSlugs.filter((s) => s !== slug);
+    let nextSlugs: string[];
+    if (inSlideshow) {
+      if (filteredSlugs.length >= 6) {
+        // If already at capacity (6), replace the 6th slide with this shirt
+        nextSlugs = [...filteredSlugs.slice(0, 5), slug];
+      } else {
+        nextSlugs = [...filteredSlugs, slug];
+      }
+    } else {
+      nextSlugs = filteredSlugs;
+    }
     if (JSON.stringify(nextSlugs) !== JSON.stringify(heroSlugs)) {
       try {
         await saveSettings({ heroSlugs: nextSlugs });
       } catch (err) {
-        setError(`The product was saved, but the homepage slideshow was not: ${err instanceof Error ? err.message : "settings save failed"}`);
+        setError(`The product was saved, but the homepage slideshow could not be updated: ${err instanceof Error ? err.message : "please update slideshow under Homepage Settings."}`);
         return;
       }
     }
@@ -941,6 +950,11 @@ function Editor({ existing }: { existing?: Product }) {
             <span className="block text-sm text-mist">
               Feature this shirt in the rotating carousel on the homepage (works even when hidden from the shop).
             </span>
+            {heroSlugs.length >= 6 && !heroSlugs.includes(existing?.slug ?? "") && inSlideshow && (
+              <span className="block text-xs text-amber-300 mt-1">
+                The slideshow is currently at capacity (6 shirts). Saving will set this shirt as the 6th slide.
+              </span>
+            )}
           </span>
         </label>
       </div>
