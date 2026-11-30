@@ -11,6 +11,25 @@ const settingsStore = createStore<Partial<SiteSettings>>("um.settings", {}, !bac
 type SettingsContextValue = { settings: SiteSettings; save: (patch: Partial<SiteSettings>) => Promise<void> };
 const SettingsContext = createContext<SettingsContextValue | null>(null);
 
+function cleanSettings(raw: Partial<SiteSettings>): SiteSettings {
+  return {
+    announcementEnabled: Boolean(raw.announcementEnabled),
+    announcementText: String(raw.announcementText ?? defaultSettings.announcementText ?? "").slice(0, 140),
+    announcementLink: String(raw.announcementLink ?? defaultSettings.announcementLink ?? "").slice(0, 500),
+    facebookUrl: String(raw.facebookUrl ?? defaultSettings.facebookUrl ?? "").slice(0, 500),
+    email: String(raw.email ?? defaultSettings.email ?? "").slice(0, 254),
+    address: String(raw.address ?? defaultSettings.address ?? "").slice(0, 500),
+    hours: String(raw.hours ?? defaultSettings.hours ?? "").slice(0, 300),
+    returnWindowDays: Math.max(0, Math.min(365, Math.round(Number(raw.returnWindowDays) || defaultSettings.returnWindowDays))),
+    heroSlugs: (Array.isArray(raw.heroSlugs) ? raw.heroSlugs : defaultSettings.heroSlugs)
+      .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+      .slice(0, 6),
+    policiesDraft: Boolean(raw.policiesDraft),
+    preorderDepositPercent: Math.max(0, Math.min(100, Math.round(Number(raw.preorderDepositPercent) || defaultSettings.preorderDepositPercent))),
+    lowStockThreshold: Math.max(0, Math.min(1000, Math.round(Number(raw.lowStockThreshold) || defaultSettings.lowStockThreshold))),
+  };
+}
+
 export function SiteSettingsProvider({ initial, children }: { initial: SiteSettings; children: React.ReactNode }) {
   const cachedOverrides = useStore(settingsStore);
   const [remoteSettings, setRemoteSettings] = useState<SiteSettings>(initial);
@@ -43,9 +62,10 @@ export function SiteSettingsProvider({ initial, children }: { initial: SiteSetti
         } catch {
           current = remoteSettings ?? defaultSettings;
         }
+        const cleanedBody = cleanSettings({ ...defaultSettings, ...current, ...patch });
         const { settings: saved } = await storeApi<{ settings: SiteSettings }>("/admin/storefront-data/settings", {
           method: "POST",
-          body: { ...defaultSettings, ...current, ...patch },
+          body: cleanedBody,
           auth: true,
         });
         setRemoteSettings(saved);
@@ -54,7 +74,7 @@ export function SiteSettingsProvider({ initial, children }: { initial: SiteSetti
       } catch (err: unknown) {
         if (err instanceof ApiError) {
           if (err.status === 400) {
-            throw new Error("Could not save settings. Please ensure the homepage slideshow has at most 6 items.");
+            throw new Error(err.message || "Could not save settings. Please ensure the homepage slideshow has at most 6 items.");
           }
           if (err.status === 401 || err.status === 403) {
             throw new Error("Admin sign-in is required to save storefront settings.");

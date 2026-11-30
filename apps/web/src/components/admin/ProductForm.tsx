@@ -100,8 +100,15 @@ function Editor({ existing }: { existing?: Product }) {
   const { heroSlugs } = useSiteSettings();
   const saveSettings = useSaveSettings();
   const [inSlideshow, setInSlideshow] = useState(() =>
-    Boolean(existing?.slug && heroSlugs.includes(existing.slug))
+    Boolean(existing?.slug && Array.isArray(heroSlugs) && heroSlugs.includes(existing.slug))
   );
+  const [slideshowTouched, setSlideshowTouched] = useState(false);
+
+  useEffect(() => {
+    if (!slideshowTouched && existing?.slug && Array.isArray(heroSlugs)) {
+      setInSlideshow(heroSlugs.includes(existing.slug));
+    }
+  }, [existing?.slug, heroSlugs, slideshowTouched]);
   const fileInput = useRef<HTMLInputElement>(null);
   const positionInputRef = useRef<HTMLInputElement>(null);
   // For new products, auto-assign the lowest available position
@@ -941,6 +948,7 @@ function Editor({ existing }: { existing?: Product }) {
             checked={inSlideshow}
             onChange={(e) => {
               setDirty(true);
+              setSlideshowTouched(true);
               setInSlideshow(e.target.checked);
             }}
             className="mt-1 h-5 w-5 accent-gold"

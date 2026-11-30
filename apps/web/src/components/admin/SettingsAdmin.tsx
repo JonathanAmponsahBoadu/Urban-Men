@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAllProducts } from "@/components/CatalogueProvider";
 import { defaultSettings, useSaveSettings, useSiteSettings, type SiteSettings } from "@/lib/settings";
 import { logActivity, useCurrentUser } from "@/lib/stores";
@@ -16,13 +16,25 @@ export function SettingsAdmin() {
   const saveSettings = useSaveSettings();
   const shirts = useAllProducts();
   const [d, setD] = useState<SiteSettings>(current);
+  const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [slideNotice, setSlideNotice] = useState("");
-  const set = <K extends keyof SiteSettings>(k: K, v: SiteSettings[K]) => setD((cur) => ({ ...cur, [k]: v }));
+
+  useEffect(() => {
+    if (!dirty) {
+      setD(current);
+    }
+  }, [current, dirty]);
+
+  const set = <K extends keyof SiteSettings>(k: K, v: SiteSettings[K]) => {
+    setDirty(true);
+    setD((cur) => ({ ...cur, [k]: v }));
+  };
 
   const toggleSlide = (slug: string) => {
     setSlideNotice("");
+    setDirty(true);
     if (d.heroSlugs.includes(slug)) {
       set("heroSlugs", d.heroSlugs.filter((s) => s !== slug));
     } else {
@@ -36,6 +48,7 @@ export function SettingsAdmin() {
 
   const removeSlide = (slug: string) => {
     setSlideNotice("");
+    setDirty(true);
     set("heroSlugs", d.heroSlugs.filter((s) => s !== slug));
   };
 
@@ -45,6 +58,7 @@ export function SettingsAdmin() {
     setError("");
     try {
       await saveSettings({ ...d, returnWindowDays: Math.max(0, Math.round(Number(d.returnWindowDays) || 0)), preorderDepositPercent: Math.min(100, Math.max(0, Math.round(Number(d.preorderDepositPercent) || 0))), facebookUrl: d.facebookUrl.trim(), email: d.email.trim(), address: d.address.trim(), hours: d.hours.trim() });
+      setDirty(false);
       logActivity(user?.name ?? "Admin", "updated the homepage and store settings");
       showToast("Settings saved for the whole shop");
     } catch (e) {
